@@ -906,6 +906,14 @@ function provRow(label, items){
   return `<div class="prow"><div class="k">${label}</div>${body}</div>`;
 }
 const fromLetterboxd = m => m.source === 'letterboxd' || m.why === 'From my Letterboxd watchlist';
+/* The Jellyfin address as a full web address. Without "http://" in front, a link to it is treated
+   as a page on Marquee's own site, which does not exist. */
+function jellyfinBase(text){
+  let t = String(text || '').trim().replace(/\/+$/, '').replace(/\/web(\/index\.html.*)?$/i, '');
+  if (!t) return '';
+  if (!/^https?:\/\//i.test(t)) t = 'http://' + t.replace(/^\/+/, '');
+  return t;
+}
 function renderDetail(id){
   const m = S.movies.get(String(id));
   if (!m) { dlg.close(); return; }
@@ -917,7 +925,7 @@ function renderDetail(id){
     soon: 'Coming soon' + (soonInfo(m) ? ' · ' + soonInfo(m).label : ''),
     hunt: 'Not currently available on subscribed services', watched: 'Watched'
   }[cat];
-  const jfId = S.jf.items?.[String(m.id)], jfUrl = (S.config.jellyfinUrl || '').replace(/\/+$/, '');
+  const jfId = S.jf.items?.[String(m.id)], jfUrl = jellyfinBase(S.config.jellyfinUrl);
   /* Other places a copy exists besides the one that decided the tab. */
   const mineNow = streamList(m).filter(x => x.mine).map(x => x.n);
   const also = [];
@@ -1011,7 +1019,7 @@ function renderDetail(id){
   if (!dlg.open) dlg.showModal();
 }
 
-const VERSION = 'Nov 27, 12:05 PM';
+const VERSION = 'Nov 28, 5:10 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1208,6 +1216,7 @@ function renderSettings(){
       <p class="hint">From themoviedb.org → Settings → API. Either value works.</p></div>
     <div class="block"><h3>Jellyfin address</h3>
       <input class="field" id="jfurl" placeholder="http://192.168.1.50:8096" value="${esc(S.config.jellyfinUrl || '')}" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
+      ${/localhost|127\.0\.0\.1/i.test(S.config.jellyfinUrl || '') ? `<p class="hint" style="color:var(--danger)">"localhost" only works on the Mac itself. Use the Mac's network address here, such as http://192.168.1.50:8096 or http://your-mac-name.local:8096.</p>` : ''}
       <p class="hint">Used for the Play button on home wifi. ${S.jf.updatedAt ? 'Library last synced ' + new Date(S.jf.updatedAt).toLocaleString() + ' (' + Object.keys(S.jf.items || {}).length + ' movies).' : 'Library not synced yet.'} ${S.jf.appleUpdatedAt ? 'Apple library: ' + (S.jf.apple || []).length + ' titles, read ' + new Date(S.jf.appleUpdatedAt).toLocaleDateString() + '.' : ''}</p></div>
     <button class="btn primary" data-act="savesettings">Save</button>
     <button class="btn" data-act="export">Export list</button>
@@ -1299,7 +1308,7 @@ document.addEventListener('click', async e => {
   else if (act === 'savesettings') {
     const services = [...dlg.querySelectorAll('[data-svc]')].filter(c => c.checked).map(c => c.dataset.svc);
     const mine = $('#myname', dlg).value.trim() || firstName(S.user);
-    await saveConfig({ services, tmdbKey: $('#tmdbkey', dlg).value.trim(), jellyfinUrl: $('#jfurl', dlg).value.trim(), names: { [S.user.uid]: mine },
+    await saveConfig({ services, tmdbKey: $('#tmdbkey', dlg).value.trim(), jellyfinUrl: jellyfinBase($('#jfurl', dlg).value), names: { [S.user.uid]: mine },
       leavingKey: tidyKey($('#leavekey', dlg).value),
       letterboxd: { [S.user.uid]: $('#lbuser', dlg).value.trim().replace(/^@/, '').toLowerCase() } });
     S.refreshed = false; dlg.close(); toast('Saved');

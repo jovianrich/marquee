@@ -940,7 +940,7 @@ function renderDetail(id){
   if (!m.watched) {
     const mineList = streamList(m).filter(x => x.mine);
     if (cat === 'home' && src === 'Apple') tc = { icon: letter('A'), name: 'Apple library', note: '', btn: act('https://tv.apple.com/', 'Open') };
-    else if (cat === 'home' && src === 'Jellyfin') tc = { icon: letter('J'), name: 'Jellyfin', note: 'Home wifi', btn: jfLink ? act(jfLink, 'Play') : '' };
+    else if (cat === 'home' && src === 'Jellyfin') tc = { icon: letter('J'), name: 'Jellyfin', note: 'Home wifi', btn: jfLink ? act(jfLink, 'Open') : '' };
     else if (cat === 'home') tc = { icon: letter(SRC_LETTER[src] || '•'), name: ({ Disc: 'Disc you own', Other: 'Your own copy' })[src] || 'Your own copy', note: '', btn: '' };
     else if (cat === 'stream' && mineList.length) {
       const first = mineList[0], link = m.leaving?.links?.[first.n];
@@ -960,7 +960,7 @@ function renderDetail(id){
         <a class="btn primary" target="_blank" rel="noopener" href="https://www.amazon.com/s?k=${encodeURIComponent(discQuery)}&i=movies-tv">Amazon</a>
         <a class="btn primary" target="_blank" rel="noopener" href="https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(discQuery)}&_sacat=617&LH_ItemCondition=3000">eBay</a>
       </div></div>` : '';
-  const top = hunt + (jfLink && !(cat === 'home' && src === 'Jellyfin') ? `<a class="btn" target="_blank" rel="noopener" href="${esc(jfLink)}">Play in Jellyfin (home wifi)</a>` : '');
+  const top = hunt + (jfLink && !(cat === 'home' && src === 'Jellyfin') ? `<a class="btn" target="_blank" rel="noopener" href="${esc(jfLink)}">Open in Jellyfin (home wifi)</a>` : '');
   const mine = m.ratings?.[S.user.uid]?.stars || 0;
   const others = Object.entries(m.ratings || {}).filter(([uid]) => uid !== S.user.uid);
   const elsewhere = streamList(m).filter(x => !x.mine).map(x => x.n);
@@ -1019,7 +1019,7 @@ function renderDetail(id){
   if (!dlg.open) dlg.showModal();
 }
 
-const VERSION = 'Nov 28, 5:10 PM';
+const VERSION = 'Nov 28, 5:15 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */

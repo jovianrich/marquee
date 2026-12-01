@@ -1287,7 +1287,6 @@ function episodesBlock(m){
     <div class="tvprog"><b>${p.seen} of ${p.total} watched</b>${p.total ? ' · ' + p.left + ' left' : ''}</div>
     <div class="bar"><i style="width:${p.total ? Math.round(100 * p.seen / p.total) : 0}%"></i></div>
     <p class="hint">${esc(availText(m, p))}${isFinal(m) ? ' · Final season' : ''}. Tap a circle to mark an episode watched, or its title for the description.</p>
-    ${p.up ? `<button class="btn primary" data-act="epnext">Watched episode ${p.up.n}</button>` : ''}
     <div class="eps">${rows || '<p class="hint">No episodes listed yet.</p>'}</div>
     <h3 style="margin-top:16px">Final season?</h3>
     <select class="field" data-change="final" style="margin-top:0">
@@ -1300,7 +1299,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 9:40 PM';
+const VERSION = 'Nov 30, 9:45 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1610,7 +1609,6 @@ document.addEventListener('click', async e => {
     /* Seasons added before descriptions were kept fetch them the first time one is asked for. */
     if (S.epOpen && m && (m.eps || []).some(e => e.ov === undefined) && S.epFetch !== m.id) { S.epFetch = m.id; refreshSeason(m.id).catch(() => {}); }
   }
-  else if (act === 'epnext') { const m = find(S.open), up = prog(m).up; if (up) saveSeen(m, new Set([...(m.seenEps || []), up.n])); }
   else if (act === 'tnleaving') { S.tn.leaving = !S.tn.leaving; S.tn.picks = []; render(); }
   else if (act === 'roll') {
     const t = S.mode === 'tv' ? S.tvn : S.tn;

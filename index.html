@@ -133,6 +133,8 @@ main{padding:14px 16px calc(env(safe-area-inset-bottom) + 100px)}
 .ep.on .ck{background:var(--accent);border-color:var(--accent)}
 .ep .en{flex:1;min-width:0;min-height:48px;border:0;background:none;color:var(--text);padding:6px 0;text-align:left;font-size:14px}
 .ep .epov{flex:0 0 100%;padding:0 0 12px 44px;font-size:13px;line-height:1.45;color:var(--muted)}
+.epfold{border:0;border-bottom:1px solid var(--line);background:none;color:var(--muted);padding:0;text-align:left}
+.epfold .ed{padding-right:2px;font-weight:600;color:var(--accent)}
 .ep.next{background:var(--chip);border-left:3px solid var(--accent);padding-left:8px;border-radius:0 4px 4px 0}
 .ep .en small.up{color:var(--text)}
 .ep .epov b{display:block;color:var(--text);font-weight:600;margin-bottom:3px}
@@ -1272,7 +1274,10 @@ function renderDetail(id){
 function episodesBlock(m){
   const p = prog(m), today = todayStr();
   if (m.watched) return `<div class="block"><h3>Episodes</h3><div class="tvprog"><b>All ${p.total} watched</b></div></div>`;
-  const rows = (m.eps || []).map(e => {
+  /* Episodes already watched ahead of the next one fold into a single line, so the next one leads. */
+  const upAt = p.up ? (m.eps || []).indexOf(p.up) : -1, fold = upAt > 0 && !S.epAll;
+  const folded = upAt > 0 ? `<button class="ep epfold" data-act="epall"><span class="ckb"><span class="ck" style="background:var(--accent);border-color:var(--accent)">✓</span></span><span class="en" style="display:flex;align-items:center">${upAt === 1 ? 'Episode 1 watched' : 'Episodes 1 to ' + m.eps[upAt - 1].n + ' watched'}</span><span class="ed">${S.epAll ? 'Hide' : 'Show'}</span></button>` : '';
+  const rows = folded + (m.eps || []).slice(fold ? upAt : 0).map(e => {
     const out = !!e.air && e.air <= today, tag = epTag(m, e);
     const open = S.epOpen === e.n, facts = [e.air ? (out ? 'Aired ' : 'Airs ') + fmtDate(e.air) : 'Date not set', e.rt ? e.rt + ' min' : ''].filter(Boolean).join(' · ');
     const upNext = p.seen > 0 && p.up && p.up.n === e.n;
@@ -1299,7 +1304,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 9:45 PM';
+const VERSION = 'Nov 30, 9:50 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1603,6 +1608,7 @@ document.addEventListener('click', async e => {
     if (picker && S.show) renderShow(S.show.id); else { render(); if (S.open && dlg.open) { S.detailHtml = ''; renderDetail(S.open); } }
   }
   else if (act === 'ep') { const m = find(S.open), set = new Set(m.seenEps || []), n = Number(el.dataset.n); if (set.has(n)) set.delete(n); else set.add(n); saveSeen(m, set); }
+  else if (act === 'epall') { S.epAll = !S.epAll; renderDetail(S.open); }
   else if (act === 'epinfo') {
     const m = find(S.open), n = Number(el.dataset.n);
     S.epOpen = S.epOpen === n ? null : n; renderDetail(S.open);
@@ -1621,7 +1627,7 @@ document.addEventListener('click', async e => {
   else if (act === 'open') {
     /* A season already under way opens on its next episode, with the description showing. */
     const m = find(id), p = isTv(m) && !m.watched ? prog(m) : null;
-    S.epOpen = p && p.seen > 0 && p.up ? p.up.n : null;
+    S.epOpen = p && p.seen > 0 && p.up ? p.up.n : null; S.epAll = false;
     renderDetail(id);
     if (S.epOpen) {
       dlg.querySelector('.ep.next')?.scrollIntoView({ block: 'center' });

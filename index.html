@@ -489,6 +489,7 @@ function newSeasons(){
   for (const m of S.tv.values()) if (!top.has(m.show) || top.get(m.show).sn < m.sn) top.set(m.show, m);
   return [...top.values()].filter(m => nextLabel(m) && !haveSeason(m.show, m.next.n)).sort((a, b) => (a.next.air || '9').localeCompare(b.next.air || '9'));
 }
+const seasonsDone = show => [...S.tv.values()].filter(x => x.show === show && x.watched).sort((a, b) => a.sn - b.sn);
 const epTag = (m, e) => { const t = epType(m, e); return t === 'finale' ? (isFinal(m) ? 'Series finale' : 'Season finale') : t === 'mid_season' ? 'Mid-season finale' : ''; };
 
 /* ---------- TMDB ---------- */
@@ -872,7 +873,8 @@ function cardRatings(m){
 }
 function card(m){
   const cat = classify(m);
-  const sub = isTv(m) ? tvSub(m) : (S.tab === 'all' || S.tab === 'tonight' || S.tab === 'soon') ? whereLabel(m, cat)
+  const done = isTv(m) && m.watched ? seasonsDone(m.show).length : 0;
+  const sub = done ? (done === 1 ? '1 season watched' : done + ' seasons watched') : isTv(m) ? tvSub(m) : (S.tab === 'all' || S.tab === 'tonight' || S.tab === 'soon') ? whereLabel(m, cat)
     : S.tab === 'home' ? m.year + ' · ' + owned(m)
     : m.year + (m.runtime ? ' · ' + m.runtime + ' min' : '');
   return `<button class="movie" data-act="open" data-id="${m.id}">
@@ -1096,6 +1098,12 @@ function buildPage(){
   if (!S.sort) S.sort = loadSort();
   for (const [tab, g] of Object.entries(groups)) { if (SORTABLE.includes(tab)) sortList(g, tab); else g.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)); }
   groups.watched.sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
+  /* TV, Watched: one card per show, its latest completed season, with how many seasons are done. */
+  if (tvMode) {
+    const top = new Map();
+    for (const m of groups.watched) if (!top.has(m.show) || top.get(m.show).sn < m.sn) top.set(m.show, m);
+    groups.watched = groups.watched.filter(m => top.get(m.show) === m);
+  }
   groups.all = [...cur().values()].filter(m => !m.watched).sort((a, b) => norm(a.title).localeCompare(norm(b.title)));
   const full = groups[S.tab], sortable = SORTABLE.includes(S.tab);
   const list = sortable ? full.filter(passFilt) : full;
@@ -1227,6 +1235,7 @@ function renderDetail(id){
     </div>
     ${top}
     ${tv ? episodesBlock(m) : ''}
+    ${tv && m.watched && seasonsDone(m.show).length > 1 ? `<div class="block"><h3>${seasonsDone(m.show).length} seasons watched</h3><div class="chips" style="margin:0">${seasonsDone(m.show).map(x => `<button class="chip ${x.id === m.id ? 'on' : ''}" data-act="open" data-id="${x.id}">Season ${x.sn}</button>`).join('')}</div><p class="hint">Tap a season to rate it or move it back to the list.</p></div>` : ''}
     ${tv && nextLabel(m) ? `<div class="block"><h3>Next season</h3><div class="rate"><span>${esc(nextLabel(m))}</span>${haveSeason(m.show, m.next.n) ? `<span class="meta">On your list</span>` : `<button class="chip" data-act="addseason" data-show="${m.show}" data-n="${m.next.n}">+ Add</button>`}</div></div>` : ''}
     ${(m.cast || []).length || m.director ? `<p class="credits">${(m.cast || []).length ? `<b>Starring</b> ${m.cast.map((n, i) => personLink(n, m.castIds?.[i], m.id)).join(', ')}` : ''}${(m.cast || []).length && m.director ? '<br>' : ''}${m.director ? `<b>${tv ? 'Created by' : 'Directed by'}</b> ${m.director.split(', ').map((n, i) => personLink(n, m.directorIds?.[i], m.id)).join(', ')}` : ''}</p>` : ''}
     ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ''}
@@ -1304,7 +1313,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 9:50 PM';
+const VERSION = 'Nov 30, 10:05 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */

@@ -133,6 +133,8 @@ main{padding:14px 16px calc(env(safe-area-inset-bottom) + 100px)}
 .ep.on .ck{background:var(--accent);border-color:var(--accent)}
 .ep .en{flex:1;min-width:0;min-height:48px;border:0;background:none;color:var(--text);padding:6px 0;text-align:left;font-size:14px}
 .ep .epov{flex:0 0 100%;padding:0 0 12px 44px;font-size:13px;line-height:1.45;color:var(--muted)}
+.ep.next{background:var(--chip);border-left:3px solid var(--accent);padding-left:8px;border-radius:0 4px 4px 0}
+.ep .en small.up{color:var(--text)}
 .ep .epov b{display:block;color:var(--text);font-weight:600;margin-bottom:3px}
 .ep .en small{display:block;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
 .ep .ed{flex:none;font-size:12px;color:var(--muted)}
@@ -760,6 +762,7 @@ async function addSeason(showId, n, carryEarlier){
 /* Ticking the last episode of a season that is fully out completes the season. */
 function saveSeen(m, set){
   const list = [...set].sort((a, b) => a - b), data = { seenEps: list }, p = prog({ ...m, seenEps: list });
+  if (S.epOpen && S.epOpen === prog(m).up?.n) S.epOpen = p.up ? p.up.n : null;
   if (p.total && p.complete && p.seen === p.total) { data.watched = true; data.watchedAt = Date.now(); toast('Season complete'); }
   patch(m.id, data);
 }
@@ -1272,9 +1275,10 @@ function episodesBlock(m){
   const rows = (m.eps || []).map(e => {
     const out = !!e.air && e.air <= today, tag = epTag(m, e);
     const open = S.epOpen === e.n, facts = [e.air ? (out ? 'Aired ' : 'Airs ') + fmtDate(e.air) : 'Date not set', e.rt ? e.rt + ' min' : ''].filter(Boolean).join(' · ');
-    return `<div class="ep ${p.seenSet.has(e.n) ? 'on' : ''} ${out ? '' : 'later'}">
+    const upNext = p.seen > 0 && p.up && p.up.n === e.n;
+    return `<div class="ep ${p.seenSet.has(e.n) ? 'on' : ''} ${out ? '' : 'later'} ${upNext ? 'next' : ''}">
       <button class="ckb" data-act="ep" data-n="${e.n}" ${out ? '' : 'disabled'} aria-pressed="${p.seenSet.has(e.n)}" aria-label="Episode ${e.n} watched"><span class="ck">${p.seenSet.has(e.n) ? '✓' : ''}</span></button>
-      <button class="en" data-act="epinfo" data-n="${e.n}" aria-expanded="${open}">${e.n}. ${esc(e.name || 'Episode ' + e.n)}${tag ? `<small>${tag}</small>` : ''}</button>
+      <button class="en" data-act="epinfo" data-n="${e.n}" aria-expanded="${open}">${e.n}. ${esc(e.name || 'Episode ' + e.n)}${upNext ? `<small class="up">Up next</small>` : ''}${tag ? `<small>${tag}</small>` : ''}</button>
       ${out ? '' : `<span class="ed">${e.air ? esc(fmtDate(e.air)) : 'Date not set'}</span>`}
       ${open ? `<div class="epov"><b>${esc(facts)}</b>${e.ov ? esc(e.ov) : e.ov === undefined ? 'Loading description…' : 'No description yet.'}</div>` : ''}</div>`;
   }).join('');
@@ -1296,7 +1300,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 9:30 PM';
+const VERSION = 'Nov 30, 9:40 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1616,7 +1620,16 @@ document.addEventListener('click', async e => {
     t.picks = diversePick(from, n); render();
   }
   else if (act === 'person') renderPerson(Number(el.dataset.pid) || 0, el.dataset.name, el.dataset.from);
-  else if (act === 'open') { S.epOpen = null; renderDetail(id); }
+  else if (act === 'open') {
+    /* A season already under way opens on its next episode, with the description showing. */
+    const m = find(id), p = isTv(m) && !m.watched ? prog(m) : null;
+    S.epOpen = p && p.seen > 0 && p.up ? p.up.n : null;
+    renderDetail(id);
+    if (S.epOpen) {
+      dlg.querySelector('.ep.next')?.scrollIntoView({ block: 'center' });
+      if ((m.eps || []).some(e => e.ov === undefined) && S.epFetch !== m.id) { S.epFetch = m.id; refreshSeason(m.id).catch(() => {}); }
+    }
+  }
   else if (act === 'add') renderAdd();
   else if (act === 'searchagain') S.searchRun?.();
   else if (act === 'qclear') { S.filt.q = ''; render(); }

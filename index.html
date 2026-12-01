@@ -471,7 +471,7 @@ function availText(m, p){
 function tvSub(m){
   const p = prog(m);
   if (m.watched) return p.total + ' episodes';
-  const a = p.complete ? `All ${p.total} out` : !p.aired ? (soonInfo(m)?.label || '') : `${p.aired} of ${p.total} out` + (p.nextDate ? ', next ' + fmtDate(p.nextDate) : '');
+  const a = p.complete ? (p.seen ? '' : p.total + ' eps') : !p.aired ? (soonInfo(m)?.label || '') : `${p.aired} of ${p.total} out` + (p.nextDate ? ', next ' + fmtDate(p.nextDate) : '');
   return [p.seen ? `${p.seen}/${p.total} watched` : '', a].filter(Boolean).join(' · ');
 }
 /* The season after this one, once TMDB lists it: its premiere date if set, or just that it is coming. */
@@ -1313,7 +1313,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 10:05 PM';
+const VERSION = 'Nov 30, 10:10 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */

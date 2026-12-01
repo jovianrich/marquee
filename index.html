@@ -1028,7 +1028,7 @@ function tvNextHTML(){
     </div>
   </section>`;
 }
-const modeSwitch = () => `<div class="modesw">${[['movies', 'Movies'], ['tv', 'TV']].map(([v, l]) => `<button class="${S.mode === v ? 'on' : ''}" data-act="mode" data-v="${v}">${l}</button>`).join('')}</div>`;
+const modeSwitch = () => `<div class="modesw">${[['movies', 'Movies'], ['tv', 'Shows']].map(([v, l]) => `<button class="${S.mode === v ? 'on' : ''}" data-act="mode" data-v="${v}">${l}</button>`).join('')}</div>`;
 /* Sorting for the where-to-watch tabs. Tapping the active choice flips its direction. */
 const SORTS = [
   { id:'added', labels:['Recently added', 'Oldest added'], cmp: (a, b) => (b.addedAt || 0) - (a.addedAt || 0) },
@@ -1337,7 +1337,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 11:45 PM';
+const VERSION = 'Nov 30, 11:50 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1488,7 +1488,7 @@ function renderAdd(){
   dlg.classList.add('top'); document.documentElement.classList.add('lock'); fitViewport();
   dlg.innerHTML = `<div class="sheet">
     <div class="stick">
-      <div class="sheethead"><h2>${tv ? 'Add a TV season' : 'Add a movie'}</h2><button class="iconbtn" data-act="close" aria-label="Close">✕</button></div>
+      <div class="sheethead"><h2>${tv ? 'Add a show' : 'Add a movie'}</h2><button class="iconbtn" data-act="close" aria-label="Close">✕</button></div>
       ${modeSwitch()}
       <input class="field" id="q" type="search" placeholder="${tv ? 'Show title' : 'Title, plus year or director if needed'}" autocomplete="off" autocorrect="off" enterkeyhint="search">
     </div>

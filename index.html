@@ -703,7 +703,10 @@ async function addSeason(showId, n){
       watched: false, ratings: {}, format: '', notes: '', why: '', owned: '', wait: '', seenEps: [], final: '', finale: ''
     });
     S.added.add(id);
-    toast('Added ' + m.title);
+    /* Starting a later season means the earlier ones are behind you: complete any still on the list. */
+    const earlier = [...S.tv.values()].filter(x => x.show === Number(showId) && Number(x.sn) > 0 && Number(x.sn) < Number(n) && !x.watched);
+    for (const x of earlier) patch(x.id, { watched: true, watchedAt: Date.now() });
+    toast('Added ' + m.title + (earlier.length ? `, and marked ${earlier.length} earlier season${earlier.length > 1 ? 's' : ''} watched` : ''));
   } catch (e) { toast(e.message === 'nokey' ? 'Add your TMDB key in Settings first' : e.message); }
 }
 /* Ticking the last episode of a season that is fully out completes the season. */
@@ -1242,7 +1245,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 8:55 PM';
+const VERSION = 'Nov 30, 9:00 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */

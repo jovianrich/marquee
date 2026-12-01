@@ -475,7 +475,7 @@ function tvSub(m){
   /* A show not started yet (its first season, nothing watched) shows the size of the whole show. */
   const whole = Number(m.sn) === 1 && !p.seen && m.showEps > p.total && m.showSeasons > 1 ? `${m.showEps} eps · ${m.showSeasons} seasons` : '';
   const a = whole || (p.complete ? (p.seen ? '' : p.total + (p.total === 1 ? ' ep' : ' eps')) : !p.aired ? (soonInfo(m)?.label || '') : `${p.aired} of ${p.total} out` + (p.nextDate ? ', next ' + fmtDate(p.nextDate) : ''));
-  return [p.seen ? `${p.seen}/${p.total} watched` : '', a].filter(Boolean).join(' · ');
+  return [p.seen ? `${p.seen}/${p.total} watched` : '', a, whole ? '' : newerNote(m)].filter(Boolean).join(' · ');
 }
 /* The season after this one, once TMDB lists it: its premiere date if set, or just that it is coming. */
 function nextLabel(m){
@@ -492,6 +492,23 @@ function newSeasons(){
   for (const m of S.tv.values()) if (!top.has(m.show) || top.get(m.show).sn < m.sn) top.set(m.show, m);
   return [...top.values()].filter(m => nextLabel(m) && !haveSeason(m.show, m.next.n)).sort((a, b) => (a.next.air || '9').localeCompare(b.next.air || '9'));
 }
+/* Each show appears in the lists once: the season being watched, which is the earliest one on the
+   list not yet completed. Later seasons wait behind it and are reached from the season page. */
+function currentSeasons(){
+  const now = new Map();
+  for (const m of S.tv.values()) if (!m.watched && (!now.has(m.show) || now.get(m.show).sn > m.sn)) now.set(m.show, m);
+  return now;
+}
+const behind = (m, now) => !m.watched && now.get(m.show) !== m;
+function newerNote(m){
+  if (m.watched) return '';
+  const later = [...S.tv.values()].filter(x => x.show === m.show && !x.watched && x.sn > m.sn).sort((a, b) => a.sn - b.sn)[0];
+  if (!later) return '';
+  if (prog(later).aired) return 'Newer season available';
+  const si = soonInfo(later);
+  return si && si.date !== '9' ? `Season ${later.sn} ${si.label.replace('Premieres', 'premieres')}` : '';
+}
+const seasonsListed = show => [...S.tv.values()].filter(x => x.show === show).sort((a, b) => a.sn - b.sn);
 const seasonsDone = show => [...S.tv.values()].filter(x => x.show === show && x.watched).sort((a, b) => a.sn - b.sn);
 const epTag = (m, e) => { const t = epType(m, e); return t === 'finale' ? (isFinal(m) ? 'Series finale' : 'Season finale') : t === 'mid_season' ? 'Mid-season finale' : ''; };
 
@@ -924,7 +941,7 @@ function stubRow(m){
     const p = prog(m);
     return `<button class="stubrow" data-act="open" data-id="${m.id}">
       <span class="stub"><b>${p.left}</b><i>LEFT</i></span>
-      <span class="stubbody"><span class="st">${esc(m.title)}</span>${p.up ? `<span class="sc">Next: episode ${p.up.n}${epTag(m, p.up) ? ' · ' + epTag(m, p.up) : ''}</span>` : ''}<span class="sm">${esc([whereLabel(m, cat), availText(m, p), isFinal(m) ? 'Final season' : ''].filter(Boolean).join(' · '))}</span></span>
+      <span class="stubbody"><span class="st">${esc(m.title)}</span>${p.up ? `<span class="sc">Next: episode ${p.up.n}${epTag(m, p.up) ? ' · ' + epTag(m, p.up) : ''}</span>` : ''}<span class="sm">${esc([whereLabel(m, cat), availText(m, p), isFinal(m) ? 'Final season' : '', newerNote(m)].filter(Boolean).join(' · '))}</span></span>
     </button>`;
   }
   const bits = [m.year, leavingInfo(m)?.label || whereLabel(m, cat), m.rewatch ? 'Rewatch' : 'Added by ' + nameOf(m.addedBy?.uid, m.addedBy?.name)].filter(Boolean);
@@ -968,7 +985,9 @@ function tonightHTML(){
    then seasons that are fully out. */
 function tvPool(over = {}){
   const f = { ...S.tvn, ...over };
+  const now = currentSeasons();
   return [...S.tv.values()].filter(m => {
+    if (behind(m, now)) return false;
     const c = classify(m), p = prog(m);
     if (!(c === 'home' || c === 'stream' || (f.rent && c === 'rent'))) return false;
     if (!p.up) return false;
@@ -1098,7 +1117,8 @@ function buildPage(){
   if (!S.ready) return null;
   const groups = Object.fromEntries(TABS.map(t => [t.id, []]));
   const tvMode = S.mode === 'tv';
-  for (const m of cur().values()) groups[classify(m)].push(m);
+  const nowTv = tvMode ? currentSeasons() : null, shown = m => !nowTv || !behind(m, nowTv);
+  for (const m of cur().values()) if (shown(m)) groups[classify(m)].push(m);
   if (!S.sort) S.sort = loadSort();
   for (const [tab, g] of Object.entries(groups)) { if (SORTABLE.includes(tab)) sortList(g, tab); else g.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)); }
   groups.watched.sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
@@ -1108,7 +1128,7 @@ function buildPage(){
     for (const m of groups.watched) if (!top.has(m.show) || top.get(m.show).sn < m.sn) top.set(m.show, m);
     groups.watched = groups.watched.filter(m => top.get(m.show) === m);
   }
-  groups.all = [...cur().values()].filter(m => !m.watched).sort((a, b) => norm(a.title).localeCompare(norm(b.title)));
+  groups.all = [...cur().values()].filter(shown).filter(m => !m.watched).sort((a, b) => norm(a.title).localeCompare(norm(b.title)));
   const full = groups[S.tab], sortable = SORTABLE.includes(S.tab);
   const list = sortable ? full.filter(passFilt) : full;
   const emptyText = tvMode ? {
@@ -1239,7 +1259,7 @@ function renderDetail(id){
     </div>
     ${top}
     ${tv ? episodesBlock(m) : ''}
-    ${tv && m.watched && seasonsDone(m.show).length > 1 ? `<div class="block"><h3>${seasonsDone(m.show).length} seasons watched</h3><div class="chips" style="margin:0">${seasonsDone(m.show).map(x => `<button class="chip ${x.id === m.id ? 'on' : ''}" data-act="open" data-id="${x.id}">Season ${x.sn}</button>`).join('')}</div><p class="hint">Tap a season to rate it or move it back to the list.</p></div>` : ''}
+    ${tv && seasonsListed(m.show).length > 1 ? `<div class="block"><h3>Seasons on your list</h3><div class="chips" style="margin:0">${seasonsListed(m.show).map(x => `<button class="chip ${x.id === m.id ? 'on' : ''}" data-act="open" data-id="${x.id}">${x.watched ? '✓ ' : ''}Season ${x.sn}</button>`).join('')}</div><p class="hint">${seasonsDone(m.show).length} of ${seasonsListed(m.show).length} watched. The lists show only the season you are on.</p></div>` : ''}
     ${tv && nextLabel(m) ? `<div class="block"><h3>Next season</h3><div class="rate"><span>${esc(nextLabel(m))}</span>${haveSeason(m.show, m.next.n) ? `<span class="meta">On your list</span>` : `<button class="chip" data-act="addseason" data-show="${m.show}" data-n="${m.next.n}">+ Add</button>`}</div></div>` : ''}
     ${(m.cast || []).length || m.director ? `<p class="credits">${(m.cast || []).length ? `<b>Starring</b> ${m.cast.map((n, i) => personLink(n, m.castIds?.[i], m.id)).join(', ')}` : ''}${(m.cast || []).length && m.director ? '<br>' : ''}${m.director ? `<b>${tv ? 'Created by' : 'Directed by'}</b> ${m.director.split(', ').map((n, i) => personLink(n, m.directorIds?.[i], m.id)).join(', ')}` : ''}</p>` : ''}
     ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ''}
@@ -1317,7 +1337,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 11:25 PM';
+const VERSION = 'Nov 30, 11:45 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */

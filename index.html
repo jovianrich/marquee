@@ -29,7 +29,8 @@
     --accent:#f2b04a; --accent-ink:#1b1408; --chip:#261e16; --danger:#ff8a80; --board:#0b0806; --stubrow:#1d1711;
   }
 }
-*{box-sizing:border-box}
+*{box-sizing:border-box;touch-action:manipulation}
+input,select,textarea{font-size:16px}
 html,body{margin:0;background:var(--bg);color:var(--text);
   font:16px/1.4 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -552,12 +553,12 @@ async function refreshProviders(id){
    having seen the earlier ones. Anthologies are recognised by TMDB's "anthology" keyword. */
 const standalone = d => ['Reality', 'Talk Show', 'News', 'Documentary'].includes(d.type) || (d.genres || []).some(g => ['Reality', 'Talk', 'News'].includes(g.name))
   || (d.keywords?.results || []).some(k => /anthology/i.test(k.name || ''));
-const SHOW_EXTRAS = { append_to_response: 'aggregate_credits,watch/providers,keywords' };
+const SHOW_EXTRAS = { append_to_response: 'credits,watch/providers,keywords' };
 async function fetchSeason(showId, n, show){
   const d = show || await tmdb('/tv/' + showId, SHOW_EXTRAS);
   const s = await tmdb('/tv/' + showId + '/season/' + n, { append_to_response: 'watch/providers' });
   const eps = (s.episodes || []).map(e => ({ n: e.episode_number, name: e.name || '', air: e.air_date || '', type: String(e.episode_type || 'standard').replace('-', '_'), ov: String(e.overview || '').slice(0, 600), rt: e.runtime || 0 }));
-  const cast = (d.aggregate_credits?.cast || []).filter(c => c.name).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  const cast = (d.credits?.cast || d.aggregate_credits?.cast || []).filter(c => c.name).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
   const makers = (d.created_by || []).filter(c => c.name).slice(0, 2);
   const own = pickProviders(s), whole = pickProviders(d);
   const any = p => p.flatrate.length + p.free.length + p.ads.length + p.rent.length + p.buy.length;
@@ -1316,7 +1317,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 10:15 PM';
+const VERSION = 'Nov 30, 11:25 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */

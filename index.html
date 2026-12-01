@@ -117,6 +117,23 @@ main{padding:14px 16px calc(env(safe-area-inset-bottom) + 100px)}
 .huntrow .btn{flex:1;margin-top:0;padding:12px 8px;font-size:15px}
 .unavail{margin-top:10px;font-size:14px;font-weight:600;line-height:1.3;color:var(--accent)}
 .btn.outline{background:none;border:1px solid var(--accent);color:var(--accent)}
+.modesw{display:grid;grid-template-columns:1fr 1fr;margin:0 0 8px;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.modesw button{height:36px;border:0;border-radius:0;background:none;color:var(--muted);font-family:var(--display);font-size:19px;letter-spacing:.14em;text-transform:uppercase;padding:0}
+.modesw button.on{background:var(--text);color:var(--bg)}
+.finflag{display:inline-block;padding:3px 7px;border-radius:3px;background:var(--danger);color:var(--bg);font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;line-height:1.2}
+.movie .finflag{position:absolute;left:6px;top:34px;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.hero .finflag{margin-top:6px}
+.tvprog{font-size:16px}
+.bar{height:8px;border-radius:4px;background:var(--chip);overflow:hidden;margin:8px 0 2px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.eps{margin-top:12px;border-top:1px solid var(--line)}
+.ep{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;border:0;border-bottom:1px solid var(--line);background:none;color:var(--text);padding:6px 0;text-align:left;font-size:14px}
+.ep .ck{flex:none;width:26px;height:26px;border-radius:13px;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;color:var(--accent-ink)}
+.ep.on .ck{background:var(--accent);border-color:var(--accent)}
+.ep .en{flex:1;min-width:0}
+.ep .en small{display:block;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
+.ep .ed{flex:none;font-size:12px;color:var(--muted)}
+.ep.later{opacity:.55}
 .alist{border-top:1px solid var(--line)}
 .arow{display:flex;justify-content:space-between;align-items:baseline;gap:14px;width:100%;border:0;
   border-bottom:1px solid var(--line);background:none;padding:13px 2px;text-align:left;font-size:16px}
@@ -283,10 +300,15 @@ const IMG = 'https://image.tmdb.org/t/p/';
 const DAY = 24 * 60 * 60 * 1000;
 
 const S = {
-  user:null, movies:new Map(), config:{}, jf:{ items:{} },
-  tab:'tonight', tabChosen:false, sort:null, filt:{ len:'any', genre:'', by:'', leaving:'', q:'', open:false }, tn:{ time:'any', mood:'any', seen:'any', rent:false, leaving:false, picks:[] }, ready:false, denied:false, open:null, refreshed:false
+  user:null, movies:new Map(), tv:new Map(), added:new Set(), mode:'movies', config:{}, jf:{ items:{} },
+  tab:'tonight', tabChosen:false, sort:null, filt:{ len:'any', genre:'', by:'', leaving:'', tv:'', q:'', open:false }, tvn:{ f:'any', rent:false, picks:[] }, tn:{ time:'any', mood:'any', seen:'any', rent:false, leaving:false, picks:[] }, ready:false, denied:false, open:null, refreshed:false
 };
 
+try { if (localStorage.getItem('marquee-mode') === 'tv') S.mode = 'tv'; } catch (e) { /* storage unavailable */ }
+/* Movies and TV seasons are kept as two lists. The switch under the title chooses which one the page shows. */
+const cur = () => S.mode === 'tv' ? S.tv : S.movies;
+const find = id => S.movies.get(String(id)) || S.tv.get(String(id));
+const isTv = m => m?.kind === 'tv';
 const $ = (sel, root=document) => root.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const app = $('#app'), dlg = $('#dlg');
@@ -368,6 +390,7 @@ function buildApple(){
 /* Apps come before Jellyfin, since they usually have the better picture and sound. */
 const inJellyfin = m => !!(S.jf.items && S.jf.items[String(m.id)]);
 function owned(m){
+  if (isTv(m)) return m.owned || '';
   const years = appleIdx.get(norm(m.title)), y = Number(m.year) || 0;
   if (years && years.some(a => !a || !y || Math.abs(a - y) <= 1)) return 'Apple';
   if (m.owned === 'Apple') return 'Apple';
@@ -381,6 +404,11 @@ const fmtDate = iso => { const [y, mo, da] = iso.split('-').map(Number); return 
 /* A movie with nowhere to watch it yet counts as "coming soon" when it has a release
    date ahead of it, or reached US theaters within the last six months. */
 function soonInfo(m){
+  if (isTv(m)) {
+    const p = prog(m);
+    if (p.aired) return null;
+    return p.nextDate ? { label: 'Starts ' + fmtDate(p.nextDate), date: p.nextDate } : { label: 'Date not announced', date: '9' };
+  }
   const r = m.rel || {}, today = todayStr(), opened = r.theatrical || r.primary;
   if (r.digital && r.digital > today) return { label: 'Digital ' + fmtDate(r.digital), date: r.digital };
   if (opened && opened > today) return { label: 'In theaters ' + fmtDate(opened), date: opened };
@@ -391,6 +419,7 @@ function soonInfo(m){
 }
 function classify(m){
   if (m.watched) return 'watched';
+  if (isTv(m) && !prog(m).aired && m.wait !== 'hunt') return 'soon';
   const have = owned(m);
   if (have === 'Apple') return 'home';
   if (subs(m).some(x => isMine(x.n))) return 'stream';
@@ -400,6 +429,44 @@ function classify(m){
   if (m.wait === 'hunt') return 'hunt';
   return soonInfo(m) ? 'soon' : 'hunt';
 }
+
+/* ---------- TV seasons ---------- */
+/* Which kind of episode this is. TMDB marks finales; a choice made on the season page overrides it. */
+function epType(m, e){
+  const f = String(m.finale || '');
+  if (!f) return e.type || 'standard';
+  if (String(e.n) === f) return 'finale';
+  return e.type === 'finale' ? 'standard' : (e.type || 'standard');
+}
+const ENDED = ['Ended', 'Canceled'];
+const autoFinal = m => ENDED.includes(m.status) && Number(m.sn) >= Number(m.lastSeason || 0);
+const isFinal = m => m.final === 'yes' ? true : m.final === 'no' ? false : autoFinal(m);
+/* Where a season stands: episodes listed, out so far, watched, and whether all of it is out.
+   A season counts as fully available once every listed episode has aired and there is a sign that
+   no more are coming: a finale, a finished show, a later season, or a month with nothing new. */
+function prog(m){
+  const eps = m.eps || [], today = todayStr(), total = eps.length;
+  const out = eps.filter(e => e.air && e.air <= today), aired = out.length;
+  const seenSet = new Set(m.watched ? eps.map(e => e.n) : (m.seenEps || []));
+  const seen = eps.filter(e => seenSet.has(e.n)).length;
+  const nextDate = eps.map(e => e.air).filter(a => a && a > today).sort()[0] || '';
+  const last = eps[total - 1];
+  const closed = !!last && (epType(m, last) === 'finale' || ENDED.includes(m.status) || Number(m.lastSeason || 0) > Number(m.sn) || daysSince(last.air) > 30);
+  return { total, aired, seen, left: total - seen, nextDate, complete: total > 0 && aired === total && closed,
+           up: out.find(e => !seenSet.has(e.n)) || null, seenSet };
+}
+function availText(m, p){
+  if (p.complete) return `All ${p.total} episodes are available`;
+  if (!p.aired) return p.nextDate ? 'Starts ' + fmtDate(p.nextDate) : 'Start date not announced';
+  return `${p.aired} of ${p.total} episodes out` + (p.nextDate ? ' · next ' + fmtDate(p.nextDate) : '');
+}
+function tvSub(m){
+  const p = prog(m);
+  if (m.watched) return p.total + ' episodes';
+  const a = p.complete ? `All ${p.total} out` : !p.aired ? (soonInfo(m)?.label || '') : `${p.aired} of ${p.total} out` + (p.nextDate ? ', next ' + fmtDate(p.nextDate) : '');
+  return [p.seen ? `${p.seen}/${p.total} watched` : '', a].filter(Boolean).join(' · ');
+}
+const epTag = (m, e) => { const t = epType(m, e); return t === 'finale' ? (isFinal(m) ? 'Series finale' : 'Season finale') : t === 'mid_season' ? 'Mid-season finale' : ''; };
 
 /* ---------- TMDB ---------- */
 async function tmdb(path, params = {}){
@@ -454,13 +521,46 @@ async function refreshProviders(id){
   const d = await tmdb('/movie/' + id, { append_to_response: 'watch/providers,release_dates,credits' });
   await updateDoc(doc(db, 'movies', String(id)), { providers: pickProviders(d), rel: pickRelease(d), imdb: d.imdb_id || '', ...pickCredits(d) });
 }
+const SHOW_EXTRAS = { append_to_response: 'aggregate_credits,watch/providers' };
+async function fetchSeason(showId, n, show){
+  const d = show || await tmdb('/tv/' + showId, SHOW_EXTRAS);
+  const s = await tmdb('/tv/' + showId + '/season/' + n, { append_to_response: 'watch/providers' });
+  const eps = (s.episodes || []).map(e => ({ n: e.episode_number, name: e.name || '', air: e.air_date || '', type: String(e.episode_type || 'standard').replace('-', '_') }));
+  const cast = (d.aggregate_credits?.cast || []).filter(c => c.name).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  const makers = (d.created_by || []).filter(c => c.name).slice(0, 2);
+  const own = pickProviders(s), whole = pickProviders(d);
+  const any = p => p.flatrate.length + p.free.length + p.ads.length + p.rent.length + p.buy.length;
+  const times = (s.episodes || []).map(e => e.runtime).filter(Boolean).sort((a, b) => a - b);
+  return {
+    id: 'tv-' + showId + '-' + n, kind: 'tv', show: Number(showId), showName: d.name || '', sn: Number(n),
+    title: (d.name || '') + ' · ' + (Number(n) === 0 ? 'Specials' : 'Season ' + n),
+    year: (s.air_date || d.first_air_date || '').slice(0, 4), poster: s.poster_path || d.poster_path || '',
+    runtime: times[Math.floor(times.length / 2)] || 0, genres: (d.genres || []).map(g => g.name), overview: s.overview || d.overview || '',
+    providers: any(own) ? own : whole,
+    cast: cast.slice(0, 3).map(c => c.name), castIds: cast.slice(0, 3).map(c => c.id || 0), actors: cast.slice(0, 12).map(c => c.name),
+    studios: [...(d.networks || []), ...(d.production_companies || [])].map(c => c.name).filter(Boolean).slice(0, 8),
+    director: makers.map(c => c.name).join(', '), directorIds: makers.map(c => c.id || 0),
+    status: d.status || '', lastSeason: Math.max(0, ...(d.seasons || []).map(x => x.season_number || 0)), eps, epAt: Date.now()
+  };
+}
+async function refreshSeason(id){
+  const m = S.tv.get(String(id));
+  await updateDoc(doc(db, 'movies', String(id)), await fetchSeason(m.show, m.sn));
+}
 async function refreshStale(){
-  if (S.refreshed || !S.config.tmdbKey || !S.movies.size) return;
+  if (S.refreshed || !S.config.tmdbKey || !(S.movies.size + S.tv.size)) return;
   S.refreshed = true;
   for (const m of [...S.movies.values()]) {
     if ((m.watched && m.castIds && m.studios) || (m.rel && m.castIds && m.imdb !== undefined && m.studios && (m.providers?.at || 0) > Date.now() - DAY)) continue;
     while (dlg.open && dlg.classList.contains('top')) await new Promise(r => setTimeout(r, 1000));
     try { await refreshProviders(m.id); } catch (e) { break; }
+    await new Promise(r => setTimeout(r, 300));
+  }
+  /* Seasons still to watch are re-read once a day, for new episodes and air dates. */
+  for (const m of [...S.tv.values()]) {
+    if (m.watched || (m.epAt || 0) > Date.now() - DAY) continue;
+    while (dlg.open && dlg.classList.contains('top')) await new Promise(r => setTimeout(r, 1000));
+    try { await refreshSeason(m.id); } catch (e) { break; }
     await new Promise(r => setTimeout(r, 300));
   }
   leavingPass();
@@ -471,7 +571,9 @@ function listen(){
   const fail = e => { if (e.code === 'permission-denied') { S.denied = true; render(); } else toast(e.message); };
   onSnapshot(collection(db, 'movies'), snap => {
     if (!timing.list) { timing.list = performance.now() - T0; timing.saved = !!snap.metadata?.fromCache; }
-    S.movies = new Map(snap.docs.map(d => [d.id, d.data()]));
+    const films = new Map(), tv = new Map();
+    for (const d of snap.docs) { const v = d.data(); (v.kind === 'tv' ? tv : films).set(d.id, v); }
+    S.movies = films; S.tv = tv;
     S.ready = true; render(); refreshStale(); applyLetterboxd();
   }, fail);
   onSnapshot(doc(db, 'config', 'app'), d => { S.config = d.data() || {}; render(); refreshStale(); applyLetterboxd(); leavingPass(); }, fail);
@@ -581,9 +683,34 @@ async function addMovie(id){
       watched: false, ratings: {}, format: '', notes: '', why: '', owned: '', wait: ''
     });
     const cat = classify({ ...m, watched: false });
-    S.tab = cat; S.tabChosen = true; render(); window.scrollTo(0, 0); renderDetail(String(id));
+    setMode('movies'); S.tab = cat; S.tabChosen = true; render(); window.scrollTo(0, 0); renderDetail(String(id));
     toast('Added ' + m.title + ' to ' + TABS.find(t => t.id === cat).label);
   } catch (e) { toast(e.message === 'nokey' ? 'Add your TMDB key in Settings first' : e.message); }
+}
+function setMode(v){
+  if (S.mode === v) return;
+  S.mode = v;
+  S.filt = { len:'any', genre:'', by:'', leaving:'', tv:'', q:'', open:false };
+  try { localStorage.setItem('marquee-mode', v); } catch (e) { /* storage unavailable */ }
+}
+async function addSeason(showId, n){
+  const id = 'tv-' + showId + '-' + n;
+  if (S.tv.has(id)) { toast('Already on the list'); return; }
+  try {
+    const m = await fetchSeason(showId, n, S.show && S.show.id === Number(showId) ? S.show : null);
+    await setDoc(doc(db, 'movies', id), {
+      ...m, addedBy: { uid: S.user.uid, name: myName() }, addedAt: Date.now(),
+      watched: false, ratings: {}, format: '', notes: '', why: '', owned: '', wait: '', seenEps: [], final: '', finale: ''
+    });
+    S.added.add(id);
+    toast('Added ' + m.title);
+  } catch (e) { toast(e.message === 'nokey' ? 'Add your TMDB key in Settings first' : e.message); }
+}
+/* Ticking the last episode of a season that is fully out completes the season. */
+function saveSeen(m, set){
+  const list = [...set].sort((a, b) => a - b), data = { seenEps: list }, p = prog({ ...m, seenEps: list });
+  if (p.total && p.complete && p.seen === p.total) { data.watched = true; data.watchedAt = Date.now(); toast('Season complete'); }
+  patch(m.id, data);
 }
 const patch = (id, data) => updateDoc(doc(db, 'movies', String(id)), data).catch(e => toast(e.message));
 const saveConfig = data => setDoc(doc(db, 'config', 'app'), data, { merge: true }).catch(e => toast(e.message));
@@ -689,7 +816,7 @@ function cardRatings(m){
 }
 function card(m){
   const cat = classify(m);
-  const sub = (S.tab === 'all' || S.tab === 'tonight' || S.tab === 'soon') ? whereLabel(m, cat)
+  const sub = isTv(m) ? tvSub(m) : (S.tab === 'all' || S.tab === 'tonight' || S.tab === 'soon') ? whereLabel(m, cat)
     : S.tab === 'home' ? m.year + ' · ' + owned(m)
     : m.year + (m.runtime ? ' · ' + m.runtime + ' min' : '');
   return `<button class="movie" data-act="open" data-id="${m.id}">
@@ -697,6 +824,7 @@ function card(m){
     <span class="who" title="Added by ${esc(nameOf(m.addedBy?.uid, m.addedBy?.name))}">${esc(initialOf(nameOf(m.addedBy?.uid, m.addedBy?.name)))}</span>
     <span class="logos">${cardLogos(m, cat)}</span>
     ${leavingInfo(m) ? `<span class="clock" title="${esc(leavingInfo(m).label)}">${CLOCK}</span>` : ''}
+    ${isTv(m) && isFinal(m) ? `<span class="finflag">Final</span>` : ''}
     ${cat === 'watched' ? cardRatings(m) : ''}
     <div class="t">${esc(m.title)}</div>
     <div class="s">${esc(sub)}${m.rewatch ? ' · ↻' : ''}</div>
@@ -712,7 +840,7 @@ function shuffled(list){
 const sourceOf = m => (m.source === 'letterboxd' || m.why === 'From my Letterboxd watchlist') ? 'letterboxd' : 'by:' + (m.addedBy?.uid || '');
 function diversePick(ids, n){
   const groups = new Map();
-  for (const id of shuffled(ids)) { const m = S.movies.get(id); if (!m) continue; const k = sourceOf(m); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(id); }
+  for (const id of shuffled(ids)) { const m = find(id); if (!m) continue; const k = sourceOf(m); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(id); }
   const order = shuffled([...groups.keys()]), out = [];
   while (out.length < n && order.some(k => groups.get(k).length)) {
     for (const k of order) { if (out.length >= n) break; const g = groups.get(k); if (g.length) out.push(g.pop()); }
@@ -730,6 +858,13 @@ function listBreakdown(){
 }
 function stubRow(m){
   const cat = classify(m);
+  if (isTv(m)) {
+    const p = prog(m);
+    return `<button class="stubrow" data-act="open" data-id="${m.id}">
+      <span class="stub"><b>${p.left}</b><i>LEFT</i></span>
+      <span class="stubbody"><span class="st">${esc(m.title)}</span>${p.up ? `<span class="sc">Next: episode ${p.up.n}${epTag(m, p.up) ? ' · ' + epTag(m, p.up) : ''}</span>` : ''}<span class="sm">${esc([whereLabel(m, cat), availText(m, p), isFinal(m) ? 'Final season' : ''].filter(Boolean).join(' · '))}</span></span>
+    </button>`;
+  }
   const bits = [m.year, leavingInfo(m)?.label || whereLabel(m, cat), m.rewatch ? 'Rewatch' : 'Added by ' + nameOf(m.addedBy?.uid, m.addedBy?.name)].filter(Boolean);
   return `<button class="stubrow" data-act="open" data-id="${m.id}">
     <span class="stub"><b>${m.runtime || '?'}</b><i>MIN</i>${leavingInfo(m) ? `<span class="stubclock" title="Leaving soon">${CLOCK}</span>` : ''}</span>
@@ -767,6 +902,52 @@ function tonightHTML(){
     </div>
   </section>`;
 }
+/* Next, for TV: seasons with an episode ready to watch. Ones already started come first,
+   then seasons that are fully out. */
+function tvPool(over = {}){
+  const f = { ...S.tvn, ...over };
+  return [...S.tv.values()].filter(m => {
+    const c = classify(m), p = prog(m);
+    if (!(c === 'home' || c === 'stream' || (f.rent && c === 'rent'))) return false;
+    if (!p.up) return false;
+    return TVF[f.f] ? TVF[f.f](m) : true;
+  });
+}
+const TVF = {
+  going: m => prog(m).seen > 0 && !m.watched,
+  full: m => prog(m).complete,
+  airing: m => prog(m).aired > 0 && !prog(m).complete,
+  final: m => isFinal(m)
+};
+const TVF_LABEL = [['going', 'In progress'], ['full', 'Fully available'], ['airing', 'Still airing'], ['final', 'Final season']];
+const tvRank = m => { const p = prog(m); return (p.seen ? 0 : 2) + (p.complete ? 0 : 1); };
+function tvNextHTML(){
+  const pool = tvPool().sort((a, b) => tvRank(a) - tvRank(b) || (b.addedAt || 0) - (a.addedAt || 0)), ids = pool.map(m => String(m.id));
+  S.tvn.picks = S.tvn.picks.filter(id => ids.includes(id));
+  if (!S.tvn.picks.length) S.tvn.picks = ids.slice(0, 3);
+  const picks = S.tvn.picks.map(id => S.tv.get(id)).filter(Boolean);
+  const extra = tvPool({ rent: true }).length - tvPool({ rent: false }).length;
+  const chips = TVF_LABEL.filter(([v]) => v !== 'airing').map(([v, label]) => {
+    const n = tvPool({ f: v }).length;
+    return n || S.tvn.f === v ? `<button class="chip ${S.tvn.f === v ? 'on' : ''}" data-act="tvn" data-v="${v}">${label} · ${n}</button>` : '';
+  }).join('');
+  return `<section class="tonight">
+    <div class="board">
+      <div class="boardhead"><span class="boardlab">Now showing</span><span class="meta">${picks.length} of ${pool.length} ready to watch</span></div>
+      ${picks.length ? picks.map(stubRow).join('') : `<div class="empty" style="padding:26px 10px">${S.tv.size ? 'No season has an episode ready. Clear a filter, or include Purchase.' : 'No seasons yet. Tap + Add to start.'}</div>`}
+    </div>
+    <div class="chips">
+      <button class="chip ${S.tvn.f === 'any' && !S.tvn.rent ? 'on' : ''}" data-act="tnclear">Anything</button>
+      ${chips}
+      ${extra > 0 || S.tvn.rent ? `<button class="chip ${S.tvn.rent ? 'on' : ''}" data-act="tnrent">Purchase${S.tvn.rent ? '' : ' · ' + extra}</button>` : ''}
+    </div>
+    <div class="row2">
+      <button class="btn primary" data-act="roll" data-n="1">Pick one for us</button>
+      <button class="btn outline" data-act="roll" data-n="3">Show three</button>
+    </div>
+  </section>`;
+}
+const modeSwitch = () => `<div class="modesw">${[['movies', 'Movies'], ['tv', 'TV']].map(([v, l]) => `<button class="${S.mode === v ? 'on' : ''}" data-act="mode" data-v="${v}">${l}</button>`).join('')}</div>`;
 /* Sorting for the where-to-watch tabs. Tapping the active choice flips its direction. */
 const SORTS = [
   { id:'added', labels:['Recently added', 'Oldest added'], cmp: (a, b) => (b.addedAt || 0) - (a.addedAt || 0) },
@@ -785,7 +966,7 @@ function sortList(list, tab){
   return list.sort((a, b) => def.cmp(a, b) * (cur.flip ? -1 : 1));
 }
 /* Filters for the where-to-watch tabs: length, genre, and who added it. */
-const filtCount = () => (S.filt.len !== 'any' ? 1 : 0) + (S.filt.genre ? 1 : 0) + (S.filt.by ? 1 : 0) + (S.filt.leaving ? 1 : 0);
+const filtCount = () => (S.filt.len !== 'any' ? 1 : 0) + (S.filt.genre ? 1 : 0) + (S.filt.by ? 1 : 0) + (S.filt.leaving ? 1 : 0) + (S.filt.tv ? 1 : 0);
 const lenOk = (m, id) => { const t = TIMES.find(x => x.id === id) || TIMES[0]; return !(t.max && !(m.runtime > 0 && m.runtime <= t.max)) && !(t.min && !(m.runtime >= t.min)); };
 /* Search within a tab: every word typed must appear in the title, year, director, cast or studio. */
 const plain = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -803,6 +984,7 @@ function passFilt(m){
   if (S.filt.genre && !(m.genres || []).includes(S.filt.genre)) return false;
   if (S.filt.by && sourceOf(m) !== S.filt.by) return false;
   if (S.filt.leaving && !leavingInfo(m)) return false;
+  if (S.filt.tv && !TVF[S.filt.tv](m)) return false;
   return true;
 }
 function sortBar(tab, full, shown){
@@ -822,7 +1004,7 @@ function sortBar(tab, full, shown){
     const goingN = full.filter(m => leavingInfo(m)).length;
     panel = `<div class="block filtpanel">
       ${goingN || S.filt.leaving ? group('Availability', `<button class="chip ${S.filt.leaving ? 'on' : ''}" data-act="filt" data-k="leaving" data-v="1">${CLOCK} Leaving soon · ${goingN}</button>`) : ''}
-      ${group('Length', lens.map(([t, c]) => opt('len', t.id, t.label, c)).join(''))}
+      ${S.mode === 'tv' ? group('Episodes', TVF_LABEL.map(([v, label]) => [v, label, full.filter(TVF[v]).length]).filter(x => x[2] || S.filt.tv === x[0]).map(([v, label, c]) => opt('tv', v, label, c)).join('')) : group('Length', lens.map(([t, c]) => opt('len', t.id, t.label, c)).join(''))}
       ${group('Genre', few.map(([g, c]) => opt('genre', g, g, c)).join('') + moreBtn)}
       ${people.length || S.filt.by ? group('Added by', people.map(([src, c]) => opt('by', src, sourceName(src), c)).join('')) : ''}
       ${n ? `<button class="btn" data-act="filtclear">Clear filters</button>` : ''}
@@ -853,14 +1035,23 @@ function buildPage(){
   }
   if (!S.ready) return null;
   const groups = Object.fromEntries(TABS.map(t => [t.id, []]));
-  for (const m of S.movies.values()) groups[classify(m)].push(m);
+  const tvMode = S.mode === 'tv';
+  for (const m of cur().values()) groups[classify(m)].push(m);
   if (!S.sort) S.sort = loadSort();
   for (const [tab, g] of Object.entries(groups)) { if (SORTABLE.includes(tab)) sortList(g, tab); else g.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)); }
   groups.watched.sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
-  groups.all = [...S.movies.values()].filter(m => !m.watched).sort((a, b) => norm(a.title).localeCompare(norm(b.title)));
+  groups.all = [...cur().values()].filter(m => !m.watched).sort((a, b) => norm(a.title).localeCompare(norm(b.title)));
   const full = groups[S.tab], sortable = SORTABLE.includes(S.tab);
   const list = sortable ? full.filter(passFilt) : full;
-  const emptyText = {
+  const emptyText = tvMode ? {
+    home: 'No seasons are marked as owned.',
+    stream: 'No seasons on your list are streaming on your services right now.',
+    rent: 'No seasons on your list need a purchase right now.',
+    soon: 'No seasons on your list are waiting to start.',
+    hunt: 'Nothing is unavailable. Every season on your list can be watched somewhere.',
+    watched: 'No seasons completed yet.',
+    all: 'No seasons yet. Tap + Add to start.'
+  }[S.tab] : {
     home: 'Nothing on your list is in Jellyfin or your Apple library yet.',
     stream: 'Nothing on your list is streaming on your services right now.',
     rent: 'Nothing on your list needs a purchase right now.',
@@ -873,11 +1064,12 @@ function buildPage(){
     <header>
       <div class="top"><h1>Marquee</h1><span class="topbtns"><button class="addbtn" data-act="add">+ Add</button><button class="iconbtn gear" data-act="settings" aria-label="Settings">⚙︎</button></span></div>
       <div class="bulbs" aria-hidden="true"></div>
+      ${modeSwitch()}
       <nav class="views">${[['tonight', 'Next'], ['all', 'List'], ['watched', 'Watched']].map(([id, label]) => `<button class="view ${id === S.tab ? 'on' : ''}" data-act="tab" data-id="${id}">${label}${id === 'tonight' ? '' : `<small>${groups[id].length}</small>`}</button>`).join('')}</nav>
     </header>
     <main>
       ${!S.config.tmdbKey ? `<div class="block" style="margin:0 0 14px"><h3>One-time setup</h3>Paste your TMDB key in Settings so Marquee can look up movies.<button class="btn primary" data-act="settings">Open Settings</button></div>` : ''}
-      ${S.tab === 'tonight' ? tonightHTML() : S.tab === 'all' && list.length ? `<div class="alist">${list.map(m => `<button class="arow" data-act="open" data-id="${m.id}"><span class="an"><span>${esc(m.title)}</span>${m.director ? `<span class="ad">${esc(m.director)}</span>` : ''}</span><span class="y">${m.rewatch ? '↻ ' : ''}${esc(m.year)}</span></button>`).join('')}</div>` : sortable && full.length ? `${full.length > 1 || filtCount() || S.filt.q ? sortBar(S.tab, full, list) : ''}<div id="tabbody">${tabBody(full, list)}</div>` : list.length ? `<div class="grid">${list.map(card).join('')}</div>` : `<div class="empty">${emptyText}</div>`}
+      ${S.tab === 'tonight' ? (tvMode ? tvNextHTML() : tonightHTML()) : S.tab === 'all' && list.length ? `<div class="alist">${list.map(m => `<button class="arow" data-act="open" data-id="${m.id}"><span class="an"><span>${esc(m.title)}</span>${m.director ? `<span class="ad">${esc(m.director)}</span>` : ''}</span><span class="y">${m.rewatch ? '↻ ' : ''}${isTv(m) ? prog(m).seen + '/' + prog(m).total : esc(m.year)}</span></button>`).join('')}</div>` : sortable && full.length ? `${full.length > 1 || filtCount() || S.filt.q ? sortBar(S.tab, full, list) : ''}<div id="tabbody">${tabBody(full, list)}</div>` : list.length ? `<div class="grid">${list.map(card).join('')}</div>` : `<div class="empty">${emptyText}</div>`}
       <footer>Movie details from <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>.
         Streaming availability from <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>.<br>
         This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>
@@ -915,8 +1107,9 @@ function jellyfinBase(text){
   return t;
 }
 function renderDetail(id){
-  const m = S.movies.get(String(id));
+  const m = find(id);
   if (!m) { dlg.close(); return; }
+  const tv = isTv(m);
   S.open = String(id); dlg.classList.remove('top');
   const cat = classify(m), p = m.providers || {}, st = store(m), src = owned(m);
   const badge = {
@@ -954,7 +1147,7 @@ function renderDetail(id){
   const avail = !tc ? (cat === 'hunt' ? `<div class="unavail">${esc(badge)}</div>` : `<span class="badge">${esc(badge)}</span>`)
     : tc.btn ? `<a class="avail" target="_blank" rel="noopener" href="${esc(tc.btn.href)}">${availBody}</a>` : `<div class="avail">${availBody}</div>`;
   /* Unavailable films: search for a used disc, using the format picked below if there is one. */
-  const discQuery = [m.title, m.year, m.format || 'blu-ray dvd'].filter(Boolean).join(' ');
+  const discQuery = [tv ? m.showName + ' season ' + m.sn : m.title, tv ? '' : m.year, m.format || 'blu-ray dvd'].filter(Boolean).join(' ');
   const hunt = cat === 'hunt' ? `<div class="block huntbox"><h3>Search for physical media</h3>
       <div class="row2 huntrow">
         <a class="btn primary" target="_blank" rel="noopener" href="https://www.amazon.com/s?k=${encodeURIComponent(discQuery)}&i=movies-tv">Amazon</a>
@@ -970,13 +1163,15 @@ function renderDetail(id){
     <div class="hero">
       ${m.poster ? `<img alt="" src="${IMG}w342${esc(m.poster)}">` : `<div class="ph"></div>`}
       <div><h2>${esc(m.title)}</h2>
-        <div class="meta">${esc([m.year, m.runtime ? m.runtime + ' min' : '', (m.genres || []).slice(0, 3).join(', ')].filter(Boolean).join(' · '))}</div>
+        <div class="meta">${esc([m.year, tv ? (m.eps || []).length + ' episodes' : m.runtime ? m.runtime + ' min' : '', (m.genres || []).slice(0, 3).join(', ')].filter(Boolean).join(' · '))}</div>
+        ${tv && isFinal(m) ? `<div><span class="finflag">Final season</span></div>` : ''}
         ${avail}
         ${leavingInfo(m) && !tc ? `<div class="leaving">${CLOCK}${esc(leavingInfo(m).label)}</div>` : ''}
         ${also.length && cat !== 'watched' ? `<div class="meta" style="margin-top:6px">Also ${esc(also.join(', and '))}</div>` : ''}</div>
     </div>
     ${top}
-    ${(m.cast || []).length || m.director ? `<p class="credits">${(m.cast || []).length ? `<b>Starring</b> ${m.cast.map((n, i) => personLink(n, m.castIds?.[i], m.id)).join(', ')}` : ''}${(m.cast || []).length && m.director ? '<br>' : ''}${m.director ? `<b>Directed by</b> ${m.director.split(', ').map((n, i) => personLink(n, m.directorIds?.[i], m.id)).join(', ')}` : ''}</p>` : ''}
+    ${tv ? episodesBlock(m) : ''}
+    ${(m.cast || []).length || m.director ? `<p class="credits">${(m.cast || []).length ? `<b>Starring</b> ${m.cast.map((n, i) => personLink(n, m.castIds?.[i], m.id)).join(', ')}` : ''}${(m.cast || []).length && m.director ? '<br>' : ''}${m.director ? `<b>${tv ? 'Created by' : 'Directed by'}</b> ${m.director.split(', ').map((n, i) => personLink(n, m.directorIds?.[i], m.id)).join(', ')}` : ''}</p>` : ''}
     ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ''}
     ${m.watched ? '' : `<div class="row2" style="margin-bottom:0">
       <button class="btn ${m.rewatch ? '' : 'primary'}" data-act="rewatch" data-v="0">First watch</button>
@@ -1009,8 +1204,8 @@ function renderDetail(id){
       <select class="field" data-change="owned" style="margin-top:0">
         ${[['', 'Not marked as owned'], ['Apple', 'Yes, on Apple'], ['Disc', 'Yes, on disc'], ['Other', 'Yes, somewhere else']].map(([v, t]) => `<option value="${v}" ${(m.owned || '') === v ? 'selected' : ''}>${t}</option>`).join('')}
       </select>
-      <p class="hint">Owned movies move to the Libraries tab.</p></div>`}
-    <button class="btn ${m.watched ? '' : 'primary'}" data-act="watched">${m.watched ? 'Move back to the list' : 'Mark as watched'}</button>
+      <p class="hint">Owned copies move to the Libraries tab.</p></div>`}
+    <button class="btn ${m.watched ? '' : 'primary'}" data-act="watched">${m.watched ? 'Move back to the list' : tv ? 'Mark season complete' : 'Mark as watched'}</button>
     <button class="btn" data-act="refresh">Refresh availability</button>
     <button class="btn danger" data-act="remove">Remove from list</button>
   </div>`;
@@ -1019,7 +1214,35 @@ function renderDetail(id){
   if (!dlg.open) dlg.showModal();
 }
 
-const VERSION = 'Nov 28, 5:15 PM';
+function episodesBlock(m){
+  const p = prog(m), today = todayStr();
+  if (m.watched) return `<div class="block"><h3>Episodes</h3><div class="tvprog"><b>All ${p.total} watched</b></div></div>`;
+  const rows = (m.eps || []).map(e => {
+    const out = !!e.air && e.air <= today, tag = epTag(m, e);
+    return `<button class="ep ${p.seenSet.has(e.n) ? 'on' : ''} ${out ? '' : 'later'}" data-act="ep" data-n="${e.n}" ${out ? '' : 'disabled'} aria-pressed="${p.seenSet.has(e.n)}">
+      <span class="ck">${p.seenSet.has(e.n) ? '✓' : ''}</span>
+      <span class="en">${e.n}. ${esc(e.name || 'Episode ' + e.n)}${tag ? `<small>${tag}</small>` : ''}</span>
+      ${out ? '' : `<span class="ed">${e.air ? esc(fmtDate(e.air)) : 'Date not set'}</span>`}</button>`;
+  }).join('');
+  const marked = (m.eps || []).find(e => e.type === 'finale');
+  return `<div class="block"><h3>Episodes</h3>
+    <div class="tvprog"><b>${p.seen} of ${p.total} watched</b>${p.total ? ' · ' + p.left + ' left' : ''}</div>
+    <div class="bar"><i style="width:${p.total ? Math.round(100 * p.seen / p.total) : 0}%"></i></div>
+    <p class="hint">${esc(availText(m, p))}${isFinal(m) ? ' · Final season' : ''}</p>
+    ${p.up ? `<button class="btn primary" data-act="epnext">Watched episode ${p.up.n}</button>` : ''}
+    <div class="eps">${rows || '<p class="hint">No episodes listed yet.</p>'}</div>
+    <h3 style="margin-top:16px">Final season?</h3>
+    <select class="field" data-change="final" style="margin-top:0">
+      ${[['', 'Decide automatically (' + (autoFinal(m) ? 'yes, the show has ended' : 'no') + ')'], ['yes', 'Yes, this is the final season'], ['no', 'No, more seasons to come']].map(([v, t]) => `<option value="${v}" ${(m.final || '') === v ? 'selected' : ''}>${t}</option>`).join('')}
+    </select>
+    <h3 style="margin-top:16px">Finale</h3>
+    <select class="field" data-change="finale" style="margin-top:0">
+      ${[['', 'Decide automatically (' + (marked ? 'episode ' + marked.n : 'none marked yet') + ')'], ['none', 'No finale'], ...(m.eps || []).map(e => [String(e.n), 'Episode ' + e.n])].map(([v, t]) => `<option value="${v}" ${String(m.finale || '') === v ? 'selected' : ''}>${t}</option>`).join('')}
+    </select>
+  </div>`;
+}
+
+const VERSION = 'Nov 30, 8:55 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1087,6 +1310,61 @@ async function searchMovies(text){
   const r = await tmdb('/search/movie', { query: all.join(' '), include_adult: 'false' });
   return { list: rankResults(r.results, all.join(' ')), who: [] };
 }
+async function searchShows(text){
+  const direct = text.match(/themoviedb\.org\/tv\/(\d+)/);
+  const named = x => ({ ...x, title: x.name, original_title: x.original_name });
+  if (direct) return [named(await tmdb('/tv/' + direct[1]))];
+  const words = text.trim().split(/\s+/);
+  let year = '';
+  const yi = words.findIndex((w, i) => i > 0 && /^(19|20)\d\d$/.test(w) && Number(w) <= new Date().getFullYear() + 1);
+  if (yi > 0) { year = words[yi]; words.splice(yi, 1); }
+  const q = words.join(' '), params = { query: q, include_adult: 'false' };
+  if (year) params.first_air_date_year = year;
+  let r = await tmdb('/search/tv', params);
+  if (!r.results.length && year) r = await tmdb('/search/tv', { query: text.trim(), include_adult: 'false' });
+  return rankResults(r.results.map(named), q);
+}
+function showResultsHTML(list){
+  return list.slice(0, 20).map(x => {
+    const mine = [...S.tv.values()].filter(m => m.show === x.id).length;
+    return `<button class="result" data-act="pickshow" data-id="${x.id}">
+      ${x.poster_path ? `<img alt="" src="${IMG}w92${esc(x.poster_path)}">` : `<div class="ph"></div>`}
+      <div><div style="font-weight:600">${esc(x.title)} <span class="meta">${esc((x.first_air_date || '').slice(0, 4))}</span></div>
+        ${x.overview ? `<div class="ov">${esc(x.overview)}</div>` : ''}
+        ${mine ? `<div class="on">${mine} season${mine > 1 ? 's' : ''} on your list</div>` : ''}</div>
+    </button>`;
+  }).join('') || `<div class="empty">No matches. Try adding the year the show started.</div>`;
+}
+/* A show's seasons, with a tap to add each one. */
+async function renderShow(showId){
+  S.open = null; dlg.classList.remove('top'); document.documentElement.classList.remove('lock');
+  const head = `<div class="sheethead"><button class="btn" style="width:auto;margin:0;padding:10px 14px" data-act="add">‹ Back</button>
+    <button class="iconbtn" data-act="close" aria-label="Close">✕</button></div>`;
+  try {
+    if (!S.show || S.show.id !== Number(showId)) {
+      dlg.innerHTML = `<div class="sheet">${head}<div class="empty">Loading seasons…</div></div>`;
+      dlg.scrollTop = 0;
+      S.show = await tmdb('/tv/' + showId, SHOW_EXTRAS);
+    }
+    const d = S.show, all = d.seasons || [], seasons = all.some(x => x.season_number > 0) ? all.filter(x => x.season_number > 0) : all;
+    const last = Math.max(0, ...all.map(x => x.season_number || 0)), over = ENDED.includes(d.status);
+    const rows = seasons.map(x => {
+      const id = 'tv-' + d.id + '-' + x.season_number, have = S.tv.has(id) || S.added.has(id);
+      return `<button class="result" data-act="addseason" data-show="${d.id}" data-n="${x.season_number}" ${have ? 'disabled' : ''}>
+        ${x.poster_path || d.poster_path ? `<img alt="" src="${IMG}w92${esc(x.poster_path || d.poster_path)}">` : `<div class="ph"></div>`}
+        <div><div style="font-weight:600">${esc(x.name || 'Season ' + x.season_number)}</div>
+          <div class="meta">${esc([(x.episode_count || 0) + ' episodes', (x.air_date || '').slice(0, 4), over && x.season_number === last ? 'Final season' : ''].filter(Boolean).join(' · '))}</div>
+          ${have ? `<div class="on">On your list</div>` : ''}</div>
+      </button>`;
+    }).join('');
+    dlg.innerHTML = `<div class="sheet">${head}<h2 style="margin:0 0 4px">${esc(d.name)}</h2>
+      <p class="hint" style="margin:0">Tap a season to add it. ${over ? 'This show has ended.' : ''}</p>
+      ${rows || '<div class="empty">No seasons listed.</div>'}
+      <button class="btn primary" data-act="close">Done</button></div>`;
+  } catch (e) {
+    dlg.innerHTML = `<div class="sheet">${head}<div class="empty">${e.message === 'nokey' ? 'Add your TMDB key in Settings first.' : esc(e.message)}</div></div>`;
+  }
+}
 async function creditsFor(list){
   const out = new Map();
   await Promise.all(list.map(async x => {
@@ -1108,14 +1386,16 @@ function resultsHTML(list, credits){
 }
 function renderAdd(){
   S.open = null;
+  const tv = S.mode === 'tv';
   dlg.classList.add('top'); document.documentElement.classList.add('lock'); fitViewport();
   dlg.innerHTML = `<div class="sheet">
     <div class="stick">
-      <div class="sheethead"><h2>Add a movie</h2><button class="iconbtn" data-act="close" aria-label="Close">✕</button></div>
-      <input class="field" id="q" type="search" placeholder="Title, plus year or director if needed" autocomplete="off" autocorrect="off" enterkeyhint="search">
+      <div class="sheethead"><h2>${tv ? 'Add a TV season' : 'Add a movie'}</h2><button class="iconbtn" data-act="close" aria-label="Close">✕</button></div>
+      ${modeSwitch()}
+      <input class="field" id="q" type="search" placeholder="${tv ? 'Show title' : 'Title, plus year or director if needed'}" autocomplete="off" autocorrect="off" enterkeyhint="search">
     </div>
-    <div id="results"><p class="hint">Not finding it? Add the year or a name, like "Memento 2000" or "Memento Nolan". You can also paste an IMDb link.</p></div></div>`;
-  dlg.showModal();
+    <div id="results"><p class="hint">${tv ? 'Search for the show, then choose which seasons to add.' : 'Not finding it? Add the year or a name, like "Memento 2000" or "Memento Nolan". You can also paste an IMDb link.'}</p></div></div>`;
+  if (!dlg.open) dlg.showModal();
   const q = $('#q', dlg); q.focus();
   let timer, seq = 0, shown = '';
   const run = async () => {
@@ -1126,6 +1406,12 @@ function renderAdd(){
     const mySeq = ++seq;
     box.innerHTML = `<div class="empty">Searching…</div>`;
     try {
+      if (tv) {
+        const shows = await searchShows(term);
+        if (mySeq !== seq) return;
+        box.innerHTML = showResultsHTML(shows); box.scrollTop = 0; shown = term;
+        return;
+      }
       const { list, who } = await searchMovies(term);
       if (mySeq !== seq) return;
       box.innerHTML = resultsHTML(list, new Map()); box.scrollTop = 0; shown = term;
@@ -1194,7 +1480,7 @@ function renderSettings(){
     <div class="sheethead"><h2>Settings</h2><button class="iconbtn" data-act="close" aria-label="Close">✕</button></div>
     <div class="meta">Signed in as ${esc(S.user.email)}. Settings are shared by everyone on the list.</div>
     <div class="block" id="breakdown"><h3>Your list</h3>
-      ${(() => { const b = listBreakdown(); return `<p class="hint" style="margin:0;font-size:14px;color:var(--text)">${b.total} films in total.</p>
+      ${(() => { const b = listBreakdown(); return `<p class="hint" style="margin:0;font-size:14px;color:var(--text)">${b.total} films in total${S.tv.size ? ', and ' + S.tv.size + ' TV season' + (S.tv.size > 1 ? 's' : '') : ''}.</p>
         <p class="hint">Where they came from. ${esc(b.src.join(' · '))}</p>
         <p class="hint">Where they are now. ${esc(b.tab.join(' · '))}</p>`; })()}</div>
     <div class="block"><h3>Your name</h3>
@@ -1241,14 +1527,24 @@ document.addEventListener('click', async e => {
   else if (act === 'signout') { if (dlg.open) dlg.close(); await signOut(auth); location.reload(); }
   else if (act === 'tab') { S.tab = id; S.tabChosen = true; render(); window.scrollTo(0, 0); }
   else if (act === 'tn') { const k = el.dataset.k; S.tn[k] = S.tn[k] === el.dataset.v ? 'any' : el.dataset.v; S.tn.picks = []; render(); }
-  else if (act === 'tnrent') { S.tn.rent = !S.tn.rent; S.tn.picks = []; render(); }
-  else if (act === 'tnclear') { S.tn = { time:'any', mood:'any', seen:'any', rent:false, leaving:false, picks:[] }; render(); }
+  else if (act === 'tnrent') { const t = S.mode === 'tv' ? S.tvn : S.tn; t.rent = !t.rent; t.picks = []; render(); }
+  else if (act === 'tnclear') { if (S.mode === 'tv') S.tvn = { f:'any', rent:false, picks:[] }; else S.tn = { time:'any', mood:'any', seen:'any', rent:false, leaving:false, picks:[] }; render(); }
+  else if (act === 'tvn') { S.tvn.f = S.tvn.f === el.dataset.v ? 'any' : el.dataset.v; S.tvn.picks = []; render(); }
+  else if (act === 'mode') {
+    setMode(el.dataset.v); render();
+    if (dlg.open && dlg.classList.contains('top')) renderAdd(); else window.scrollTo(0, 0);
+  }
+  else if (act === 'pickshow') renderShow(id);
+  else if (act === 'addseason') { el.disabled = true; await addSeason(el.dataset.show, el.dataset.n); if (dlg.open && S.show) renderShow(S.show.id); }
+  else if (act === 'ep') { const m = find(S.open), set = new Set(m.seenEps || []), n = Number(el.dataset.n); if (set.has(n)) set.delete(n); else set.add(n); saveSeen(m, set); }
+  else if (act === 'epnext') { const m = find(S.open), up = prog(m).up; if (up) saveSeen(m, new Set([...(m.seenEps || []), up.n])); }
   else if (act === 'tnleaving') { S.tn.leaving = !S.tn.leaving; S.tn.picks = []; render(); }
   else if (act === 'roll') {
-    const n = Number(el.dataset.n), pool = tonightPool().map(m => String(m.id));
-    const fresh = pool.filter(x => !S.tn.picks.includes(x));
+    const t = S.mode === 'tv' ? S.tvn : S.tn;
+    const n = Number(el.dataset.n), pool = (S.mode === 'tv' ? tvPool() : tonightPool()).map(m => String(m.id));
+    const fresh = pool.filter(x => !t.picks.includes(x));
     const from = shuffled(fresh.length >= Math.min(n, pool.length) ? fresh : pool);
-    S.tn.picks = diversePick(from, n); render();
+    t.picks = diversePick(from, n); render();
   }
   else if (act === 'person') renderPerson(Number(el.dataset.pid) || 0, el.dataset.name, el.dataset.from);
   else if (act === 'open') renderDetail(id);
@@ -1257,7 +1553,7 @@ document.addEventListener('click', async e => {
   else if (act === 'qclear') { S.filt.q = ''; render(); }
   else if (act === 'filtopen') { S.filt.open = !S.filt.open; render(); }
   else if (act === 'filtmore') { S.filt.more = !S.filt.more; render(); }
-  else if (act === 'filtclear') { S.filt = { len:'any', genre:'', by:'', leaving:'', q: S.filt.q, open: S.filt.open, more: S.filt.more }; render(); }
+  else if (act === 'filtclear') { S.filt = { len:'any', genre:'', by:'', leaving:'', tv:'', q: S.filt.q, open: S.filt.open, more: S.filt.more }; render(); }
   else if (act === 'filt') {
     const k = el.dataset.k, v = el.dataset.v, off = k === 'len' ? 'any' : '';
     S.filt[k] = S.filt[k] === v ? off : v; render();
@@ -1291,18 +1587,18 @@ document.addEventListener('click', async e => {
   else if (act === 'close') { S.open = null; dlg.close(); }
   else if (act === 'pick') { dlg.close(); await addMovie(id); }
   else if (act === 'watched') {
-    const m = S.movies.get(S.open);
+    const m = find(S.open);
     patch(S.open, m.watched ? { watched: false, watchedAt: deleteField() } : { watched: true, watchedAt: Date.now() });
   }
   else if (act === 'rewatch') patch(S.open, { rewatch: el.dataset.v === '1' });
   else if (act === 'rate') patch(S.open, { ['ratings.' + S.user.uid]: { name: myName(), stars: Number(el.dataset.n) } });
   else if (act === 'refresh') {
-    try { await refreshProviders(S.open); toast('Availability updated'); }
+    try { await (isTv(find(S.open)) ? refreshSeason(S.open) : refreshProviders(S.open)); toast('Availability updated'); }
     catch (err) { toast(err.message === 'nokey' ? 'Add your TMDB key in Settings first' : err.message); }
   }
   else if (act === 'remove') {
-    const m = S.movies.get(S.open);
-    if (el.dataset.sure) { const gone = S.open; S.open = null; dlg.close(); await deleteDoc(doc(db, 'movies', gone)); toast('Removed ' + m.title); }
+    const m = find(S.open);
+    if (el.dataset.sure) { const gone = S.open; S.added.delete(gone); S.open = null; dlg.close(); await deleteDoc(doc(db, 'movies', gone)); toast('Removed ' + m.title); }
     else { el.dataset.sure = '1'; el.textContent = 'Tap again to remove'; }
   }
   else if (act === 'savesettings') {
@@ -1314,7 +1610,7 @@ document.addEventListener('click', async e => {
     S.refreshed = false; dlg.close(); toast('Saved');
   }
   else if (act === 'export') {
-    const blob = new Blob([JSON.stringify([...S.movies.values()], null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify([...S.movies.values(), ...S.tv.values()], null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
     a.download = 'marquee-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
   }

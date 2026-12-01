@@ -127,13 +127,16 @@ main{padding:14px 16px calc(env(safe-area-inset-bottom) + 100px)}
 .bar{height:8px;border-radius:4px;background:var(--chip);overflow:hidden;margin:8px 0 2px}
 .bar i{display:block;height:100%;background:var(--accent)}
 .eps{margin-top:12px;border-top:1px solid var(--line)}
-.ep{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;border:0;border-bottom:1px solid var(--line);background:none;color:var(--text);padding:6px 0;text-align:left;font-size:14px}
-.ep .ck{flex:none;width:26px;height:26px;border-radius:13px;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;color:var(--accent-ink)}
+.ep{display:flex;flex-wrap:wrap;align-items:center;width:100%;border-bottom:1px solid var(--line);font-size:14px}
+.ep .ckb{flex:none;width:44px;height:48px;border:0;background:none;padding:0;display:flex;align-items:center;justify-content:flex-start}
+.ep .ck{width:26px;height:26px;border-radius:13px;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;color:var(--accent-ink)}
 .ep.on .ck{background:var(--accent);border-color:var(--accent)}
-.ep .en{flex:1;min-width:0}
+.ep .en{flex:1;min-width:0;min-height:48px;border:0;background:none;color:var(--text);padding:6px 0;text-align:left;font-size:14px}
+.ep .epov{flex:0 0 100%;padding:0 0 12px 44px;font-size:13px;line-height:1.45;color:var(--muted)}
+.ep .epov b{display:block;color:var(--text);font-weight:600;margin-bottom:3px}
 .ep .en small{display:block;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
 .ep .ed{flex:none;font-size:12px;color:var(--muted)}
-.ep.later{opacity:.55}
+.ep.later .ckb,.ep.later .en,.ep.later .ed{opacity:.55}
 .alist{border-top:1px solid var(--line)}
 .arow{display:flex;justify-content:space-between;align-items:baseline;gap:14px;width:100%;border:0;
   border-bottom:1px solid var(--line);background:none;padding:13px 2px;text-align:left;font-size:16px}
@@ -525,7 +528,7 @@ const SHOW_EXTRAS = { append_to_response: 'aggregate_credits,watch/providers' };
 async function fetchSeason(showId, n, show){
   const d = show || await tmdb('/tv/' + showId, SHOW_EXTRAS);
   const s = await tmdb('/tv/' + showId + '/season/' + n, { append_to_response: 'watch/providers' });
-  const eps = (s.episodes || []).map(e => ({ n: e.episode_number, name: e.name || '', air: e.air_date || '', type: String(e.episode_type || 'standard').replace('-', '_') }));
+  const eps = (s.episodes || []).map(e => ({ n: e.episode_number, name: e.name || '', air: e.air_date || '', type: String(e.episode_type || 'standard').replace('-', '_'), ov: String(e.overview || '').slice(0, 600), rt: e.runtime || 0 }));
   const cast = (d.aggregate_credits?.cast || []).filter(c => c.name).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
   const makers = (d.created_by || []).filter(c => c.name).slice(0, 2);
   const own = pickProviders(s), whole = pickProviders(d);
@@ -1232,16 +1235,18 @@ function episodesBlock(m){
   if (m.watched) return `<div class="block"><h3>Episodes</h3><div class="tvprog"><b>All ${p.total} watched</b></div></div>`;
   const rows = (m.eps || []).map(e => {
     const out = !!e.air && e.air <= today, tag = epTag(m, e);
-    return `<button class="ep ${p.seenSet.has(e.n) ? 'on' : ''} ${out ? '' : 'later'}" data-act="ep" data-n="${e.n}" ${out ? '' : 'disabled'} aria-pressed="${p.seenSet.has(e.n)}">
-      <span class="ck">${p.seenSet.has(e.n) ? '✓' : ''}</span>
-      <span class="en">${e.n}. ${esc(e.name || 'Episode ' + e.n)}${tag ? `<small>${tag}</small>` : ''}</span>
-      ${out ? '' : `<span class="ed">${e.air ? esc(fmtDate(e.air)) : 'Date not set'}</span>`}</button>`;
+    const open = S.epOpen === e.n, facts = [e.air ? (out ? 'Aired ' : 'Airs ') + fmtDate(e.air) : 'Date not set', e.rt ? e.rt + ' min' : ''].filter(Boolean).join(' · ');
+    return `<div class="ep ${p.seenSet.has(e.n) ? 'on' : ''} ${out ? '' : 'later'}">
+      <button class="ckb" data-act="ep" data-n="${e.n}" ${out ? '' : 'disabled'} aria-pressed="${p.seenSet.has(e.n)}" aria-label="Episode ${e.n} watched"><span class="ck">${p.seenSet.has(e.n) ? '✓' : ''}</span></button>
+      <button class="en" data-act="epinfo" data-n="${e.n}" aria-expanded="${open}">${e.n}. ${esc(e.name || 'Episode ' + e.n)}${tag ? `<small>${tag}</small>` : ''}</button>
+      ${out ? '' : `<span class="ed">${e.air ? esc(fmtDate(e.air)) : 'Date not set'}</span>`}
+      ${open ? `<div class="epov"><b>${esc(facts)}</b>${e.ov ? esc(e.ov) : e.ov === undefined ? 'Loading description…' : 'No description yet.'}</div>` : ''}</div>`;
   }).join('');
   const marked = (m.eps || []).find(e => e.type === 'finale');
   return `<div class="block"><h3>Episodes</h3>
     <div class="tvprog"><b>${p.seen} of ${p.total} watched</b>${p.total ? ' · ' + p.left + ' left' : ''}</div>
     <div class="bar"><i style="width:${p.total ? Math.round(100 * p.seen / p.total) : 0}%"></i></div>
-    <p class="hint">${esc(availText(m, p))}${isFinal(m) ? ' · Final season' : ''}</p>
+    <p class="hint">${esc(availText(m, p))}${isFinal(m) ? ' · Final season' : ''}. Tap a circle to mark an episode watched, or its title for the description.</p>
     ${p.up ? `<button class="btn primary" data-act="epnext">Watched episode ${p.up.n}</button>` : ''}
     <div class="eps">${rows || '<p class="hint">No episodes listed yet.</p>'}</div>
     <h3 style="margin-top:16px">Final season?</h3>
@@ -1255,7 +1260,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 9:05 PM';
+const VERSION = 'Nov 30, 9:15 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1550,6 +1555,12 @@ document.addEventListener('click', async e => {
   else if (act === 'pickshow') renderShow(id);
   else if (act === 'addseason') { el.disabled = true; await addSeason(el.dataset.show, el.dataset.n); if (dlg.open && S.show) renderShow(S.show.id); }
   else if (act === 'ep') { const m = find(S.open), set = new Set(m.seenEps || []), n = Number(el.dataset.n); if (set.has(n)) set.delete(n); else set.add(n); saveSeen(m, set); }
+  else if (act === 'epinfo') {
+    const m = find(S.open), n = Number(el.dataset.n);
+    S.epOpen = S.epOpen === n ? null : n; renderDetail(S.open);
+    /* Seasons added before descriptions were kept fetch them the first time one is asked for. */
+    if (S.epOpen && m && (m.eps || []).some(e => e.ov === undefined) && S.epFetch !== m.id) { S.epFetch = m.id; refreshSeason(m.id).catch(() => {}); }
+  }
   else if (act === 'epnext') { const m = find(S.open), up = prog(m).up; if (up) saveSeen(m, new Set([...(m.seenEps || []), up.n])); }
   else if (act === 'tnleaving') { S.tn.leaving = !S.tn.leaving; S.tn.picks = []; render(); }
   else if (act === 'roll') {
@@ -1560,7 +1571,7 @@ document.addEventListener('click', async e => {
     t.picks = diversePick(from, n); render();
   }
   else if (act === 'person') renderPerson(Number(el.dataset.pid) || 0, el.dataset.name, el.dataset.from);
-  else if (act === 'open') renderDetail(id);
+  else if (act === 'open') { S.epOpen = null; renderDetail(id); }
   else if (act === 'add') renderAdd();
   else if (act === 'searchagain') S.searchRun?.();
   else if (act === 'qclear') { S.filt.q = ''; render(); }

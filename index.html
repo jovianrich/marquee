@@ -471,7 +471,9 @@ function availText(m, p){
 function tvSub(m){
   const p = prog(m);
   if (m.watched) return p.total + ' episodes';
-  const a = p.complete ? (p.seen ? '' : p.total + ' eps') : !p.aired ? (soonInfo(m)?.label || '') : `${p.aired} of ${p.total} out` + (p.nextDate ? ', next ' + fmtDate(p.nextDate) : '');
+  /* A show not started yet (its first season, nothing watched) shows the size of the whole show. */
+  const whole = Number(m.sn) === 1 && !p.seen && m.showEps > p.total && m.showSeasons > 1 ? `${m.showEps} eps · ${m.showSeasons} seasons` : '';
+  const a = whole || (p.complete ? (p.seen ? '' : p.total + (p.total === 1 ? ' ep' : ' eps')) : !p.aired ? (soonInfo(m)?.label || '') : `${p.aired} of ${p.total} out` + (p.nextDate ? ', next ' + fmtDate(p.nextDate) : ''));
   return [p.seen ? `${p.seen}/${p.total} watched` : '', a].filter(Boolean).join(' · ');
 }
 /* The season after this one, once TMDB lists it: its premiere date if set, or just that it is coming. */
@@ -570,6 +572,7 @@ async function fetchSeason(showId, n, show){
     studios: [...(d.networks || []), ...(d.production_companies || [])].map(c => c.name).filter(Boolean).slice(0, 8),
     director: makers.map(c => c.name).join(', '), directorIds: makers.map(c => c.id || 0),
     air: s.air_date || '', next: (() => { const x = (d.seasons || []).find(q => q.season_number === Number(n) + 1); return x ? { n: x.season_number, air: x.air_date || '' } : null; })(),
+    showEps: d.number_of_episodes || 0, showSeasons: d.number_of_seasons || 0,
     status: d.status || '', lastSeason: Math.max(0, ...(d.seasons || []).map(x => x.season_number || 0)), eps, epAt: Date.now()
   };
 }
@@ -592,7 +595,7 @@ async function refreshStale(){
   for (const m of [...S.tv.values()]) {
     /* Finished seasons are re-read every few days only when they are the latest one listed, to
        catch the next season being announced. */
-    const fresh = m.next !== undefined && (m.epAt || 0) > Date.now() - (m.watched ? 3 : 1) * DAY;
+    const fresh = m.next !== undefined && (m.watched || m.showEps !== undefined) && (m.epAt || 0) > Date.now() - (m.watched ? 3 : 1) * DAY;
     if (fresh || (m.watched && (m.sn !== latest.get(m.show) || (ENDED.includes(m.status) && m.next !== undefined)))) continue;
     while (dlg.open && dlg.classList.contains('top')) await new Promise(r => setTimeout(r, 1000));
     try { await refreshSeason(m.id); } catch (e) { break; }
@@ -1313,7 +1316,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 10:10 PM';
+const VERSION = 'Nov 30, 10:15 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */

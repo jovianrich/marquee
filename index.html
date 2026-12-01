@@ -524,7 +524,12 @@ async function refreshProviders(id){
   const d = await tmdb('/movie/' + id, { append_to_response: 'watch/providers,release_dates,credits' });
   await updateDoc(doc(db, 'movies', String(id)), { providers: pickProviders(d), rel: pickRelease(d), imdb: d.imdb_id || '', ...pickCredits(d) });
 }
-const SHOW_EXTRAS = { append_to_response: 'aggregate_credits,watch/providers' };
+/* Shows where each season stands on its own (reality, competition, talk, news, documentary series,
+   and anthologies that tell a new story each season): starting a new season says nothing about
+   having seen the earlier ones. Anthologies are recognised by TMDB's "anthology" keyword. */
+const standalone = d => ['Reality', 'Talk Show', 'News', 'Documentary'].includes(d.type) || (d.genres || []).some(g => ['Reality', 'Talk', 'News'].includes(g.name))
+  || (d.keywords?.results || []).some(k => /anthology/i.test(k.name || ''));
+const SHOW_EXTRAS = { append_to_response: 'aggregate_credits,watch/providers,keywords' };
 async function fetchSeason(showId, n, show){
   const d = show || await tmdb('/tv/' + showId, SHOW_EXTRAS);
   const s = await tmdb('/tv/' + showId + '/season/' + n, { append_to_response: 'watch/providers' });
@@ -708,7 +713,8 @@ async function addSeason(showId, n){
     /* Starting a later season means the earlier ones are behind you. Any still on the list are
        completed, and any that were never listed are filed straight under Watched. */
     let done = 0;
-    const before = (show.seasons || []).map(x => x.season_number).filter(k => k > 0 && k < Number(n)).sort((x, y) => x - y);
+    const carry = show === S.show ? S.showPrev : !standalone(show);
+    const before = !carry ? [] : (show.seasons || []).map(x => x.season_number).filter(k => k > 0 && k < Number(n)).sort((x, y) => x - y);
     for (const k of before) {
       const kid = 'tv-' + showId + '-' + k, have = S.tv.get(kid);
       if (have && have.watched) continue;
@@ -1260,7 +1266,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 9:15 PM';
+const VERSION = 'Nov 30, 9:20 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1363,6 +1369,7 @@ async function renderShow(showId){
       dlg.innerHTML = `<div class="sheet">${head}<div class="empty">Loading seasons…</div></div>`;
       dlg.scrollTop = 0;
       S.show = await tmdb('/tv/' + showId, SHOW_EXTRAS);
+      S.showPrev = !standalone(S.show);
     }
     const d = S.show, all = d.seasons || [], seasons = all.some(x => x.season_number > 0) ? all.filter(x => x.season_number > 0) : all;
     const last = Math.max(0, ...all.map(x => x.season_number || 0)), over = ENDED.includes(d.status);
@@ -1377,6 +1384,8 @@ async function renderShow(showId){
     }).join('');
     dlg.innerHTML = `<div class="sheet">${head}<h2 style="margin:0 0 4px">${esc(d.name)}</h2>
       <p class="hint" style="margin:0">Tap a season to add it. ${over ? 'This show has ended.' : ''}</p>
+      ${seasons.length > 1 ? `<label class="check" style="margin:10px 0 4px"><input type="checkbox" id="prevseen" ${S.showPrev ? 'checked' : ''}>Mark earlier seasons as watched</label>
+      <p class="hint" style="margin:0 0 6px">${standalone(d) ? 'Off for this show, since its seasons stand on their own.' : 'Turn this off for shows where you skip seasons.'}</p>` : ''}
       ${rows || '<div class="empty">No seasons listed.</div>'}
       <button class="btn primary" data-act="close">Done</button></div>`;
   } catch (e) {
@@ -1650,6 +1659,7 @@ dlg.addEventListener('change', async e => {
     e.target.value = '';
     return;
   }
+  if (e.target.id === 'prevseen') { S.showPrev = e.target.checked; return; }
   const key = e.target.dataset.change;
   if (key && S.open) patch(S.open, { [key]: e.target.value });
 });

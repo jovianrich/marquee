@@ -410,7 +410,8 @@ function soonInfo(m){
   if (isTv(m)) {
     const p = prog(m);
     if (p.aired) return null;
-    return p.nextDate ? { label: 'Starts ' + fmtDate(p.nextDate), date: p.nextDate } : { label: 'Date not announced', date: '9' };
+    const when = p.nextDate || (m.air > todayStr() ? m.air : '');
+    return when ? { label: 'Premieres ' + fmtDate(when), date: when } : { label: 'Premiere date not announced', date: '9' };
   }
   const r = m.rel || {}, today = todayStr(), opened = r.theatrical || r.primary;
   if (r.digital && r.digital > today) return { label: 'Digital ' + fmtDate(r.digital), date: r.digital };
@@ -460,7 +461,7 @@ function prog(m){
 }
 function availText(m, p){
   if (p.complete) return `All ${p.total} episodes are available`;
-  if (!p.aired) return p.nextDate ? 'Starts ' + fmtDate(p.nextDate) : 'Start date not announced';
+  if (!p.aired) return soonInfo(m)?.label || 'Premiere date not announced';
   return `${p.aired} of ${p.total} episodes out` + (p.nextDate ? ' · next ' + fmtDate(p.nextDate) : '');
 }
 function tvSub(m){
@@ -468,6 +469,21 @@ function tvSub(m){
   if (m.watched) return p.total + ' episodes';
   const a = p.complete ? `All ${p.total} out` : !p.aired ? (soonInfo(m)?.label || '') : `${p.aired} of ${p.total} out` + (p.nextDate ? ', next ' + fmtDate(p.nextDate) : '');
   return [p.seen ? `${p.seen}/${p.total} watched` : '', a].filter(Boolean).join(' · ');
+}
+/* The season after this one, once TMDB lists it: its premiere date if set, or just that it is coming. */
+function nextLabel(m){
+  if (!m.next) return '';
+  const a = m.next.air || '', n = m.next.n;
+  if (!a) return `Season ${n} announced, no premiere date yet`;
+  if (a > todayStr()) return `Season ${n} premieres ${fmtDate(a)}`;
+  return daysSince(a) <= 60 ? `Season ${n} premiered ${fmtDate(a)}` : '';
+}
+const haveSeason = (show, n) => S.tv.has('tv-' + show + '-' + n) || S.added.has('tv-' + show + '-' + n);
+/* New seasons of shows on the list that are not on it yet, taken from each show's latest listed season. */
+function newSeasons(){
+  const top = new Map();
+  for (const m of S.tv.values()) if (!top.has(m.show) || top.get(m.show).sn < m.sn) top.set(m.show, m);
+  return [...top.values()].filter(m => nextLabel(m) && !haveSeason(m.show, m.next.n)).sort((a, b) => (a.next.air || '9').localeCompare(b.next.air || '9'));
 }
 const epTag = (m, e) => { const t = epType(m, e); return t === 'finale' ? (isFinal(m) ? 'Series finale' : 'Season finale') : t === 'mid_season' ? 'Mid-season finale' : ''; };
 
@@ -548,6 +564,7 @@ async function fetchSeason(showId, n, show){
     cast: cast.slice(0, 3).map(c => c.name), castIds: cast.slice(0, 3).map(c => c.id || 0), actors: cast.slice(0, 12).map(c => c.name),
     studios: [...(d.networks || []), ...(d.production_companies || [])].map(c => c.name).filter(Boolean).slice(0, 8),
     director: makers.map(c => c.name).join(', '), directorIds: makers.map(c => c.id || 0),
+    air: s.air_date || '', next: (() => { const x = (d.seasons || []).find(q => q.season_number === Number(n) + 1); return x ? { n: x.season_number, air: x.air_date || '' } : null; })(),
     status: d.status || '', lastSeason: Math.max(0, ...(d.seasons || []).map(x => x.season_number || 0)), eps, epAt: Date.now()
   };
 }
@@ -565,11 +582,23 @@ async function refreshStale(){
     await new Promise(r => setTimeout(r, 300));
   }
   /* Seasons still to watch are re-read once a day, for new episodes and air dates. */
+  const latest = new Map();
+  for (const m of S.tv.values()) latest.set(m.show, Math.max(latest.get(m.show) || 0, m.sn));
   for (const m of [...S.tv.values()]) {
-    if (m.watched || (m.epAt || 0) > Date.now() - DAY) continue;
+    /* Finished seasons are re-read every few days only when they are the latest one listed, to
+       catch the next season being announced. */
+    const fresh = m.next !== undefined && (m.epAt || 0) > Date.now() - (m.watched ? 3 : 1) * DAY;
+    if (fresh || (m.watched && (m.sn !== latest.get(m.show) || (ENDED.includes(m.status) && m.next !== undefined)))) continue;
     while (dlg.open && dlg.classList.contains('top')) await new Promise(r => setTimeout(r, 1000));
     try { await refreshSeason(m.id); } catch (e) { break; }
     await new Promise(r => setTimeout(r, 300));
+  }
+  /* A newly announced season of a show on the list is added on its own. It lands in Coming soon
+     with its premiere date. One that was removed by hand is not added again. */
+  const skip = new Set(S.config.tvSkip || []);
+  for (const m of newSeasons()) {
+    if (skip.has('tv-' + m.show + '-' + m.next.n)) continue;
+    await addSeason(m.show, m.next.n, false);
   }
   leavingPass();
 }
@@ -701,7 +730,7 @@ function setMode(v){
   S.filt = { len:'any', genre:'', by:'', leaving:'', tv:'', q:'', open:false };
   try { localStorage.setItem('marquee-mode', v); } catch (e) { /* storage unavailable */ }
 }
-async function addSeason(showId, n){
+async function addSeason(showId, n, carryEarlier){
   const id = 'tv-' + showId + '-' + n;
   if (S.tv.has(id)) { toast('Already on the list'); return; }
   try {
@@ -713,7 +742,7 @@ async function addSeason(showId, n){
     /* Starting a later season means the earlier ones are behind you. Any still on the list are
        completed, and any that were never listed are filed straight under Watched. */
     let done = 0;
-    const carry = show === S.show ? S.showPrev : !standalone(show);
+    const carry = carryEarlier !== undefined ? carryEarlier : show === S.show ? S.showPrev : !standalone(show);
     const before = !carry ? [] : (show.seasons || []).map(x => x.season_number).filter(k => k > 0 && k < Number(n)).sort((x, y) => x - y);
     for (const k of before) {
       const kid = 'tv-' + showId + '-' + k, have = S.tv.get(kid);
@@ -1193,6 +1222,7 @@ function renderDetail(id){
     </div>
     ${top}
     ${tv ? episodesBlock(m) : ''}
+    ${tv && nextLabel(m) ? `<div class="block"><h3>Next season</h3><div class="rate"><span>${esc(nextLabel(m))}</span>${haveSeason(m.show, m.next.n) ? `<span class="meta">On your list</span>` : `<button class="chip" data-act="addseason" data-show="${m.show}" data-n="${m.next.n}">+ Add</button>`}</div></div>` : ''}
     ${(m.cast || []).length || m.director ? `<p class="credits">${(m.cast || []).length ? `<b>Starring</b> ${m.cast.map((n, i) => personLink(n, m.castIds?.[i], m.id)).join(', ')}` : ''}${(m.cast || []).length && m.director ? '<br>' : ''}${m.director ? `<b>${tv ? 'Created by' : 'Directed by'}</b> ${m.director.split(', ').map((n, i) => personLink(n, m.directorIds?.[i], m.id)).join(', ')}` : ''}</p>` : ''}
     ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ''}
     ${m.watched ? '' : `<div class="row2" style="margin-bottom:0">
@@ -1266,7 +1296,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 9:20 PM';
+const VERSION = 'Nov 30, 9:30 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1378,11 +1408,11 @@ async function renderShow(showId){
       return `<button class="result" data-act="addseason" data-show="${d.id}" data-n="${x.season_number}" ${have ? 'disabled' : ''}>
         ${x.poster_path || d.poster_path ? `<img alt="" src="${IMG}w92${esc(x.poster_path || d.poster_path)}">` : `<div class="ph"></div>`}
         <div><div style="font-weight:600">${esc(x.name || 'Season ' + x.season_number)}</div>
-          <div class="meta">${esc([(x.episode_count || 0) + ' episodes', (x.air_date || '').slice(0, 4), over && x.season_number === last ? 'Final season' : ''].filter(Boolean).join(' · '))}</div>
+          <div class="meta">${esc([x.episode_count ? x.episode_count + ' episodes' : '', (x.air_date || '') > todayStr() ? 'Premieres ' + fmtDate(x.air_date) : x.air_date ? x.air_date.slice(0, 4) : 'Announced, no premiere date yet', over && x.season_number === last ? 'Final season' : ''].filter(Boolean).join(' · '))}</div>
           ${have ? `<div class="on">On your list</div>` : ''}</div>
       </button>`;
     }).join('');
-    dlg.innerHTML = `<div class="sheet">${head}<h2 style="margin:0 0 4px">${esc(d.name)}</h2>
+    dlg.innerHTML = `<div class="sheet" data-picker>${head}<h2 style="margin:0 0 4px">${esc(d.name)}</h2>
       <p class="hint" style="margin:0">Tap a season to add it. ${over ? 'This show has ended.' : ''}</p>
       ${seasons.length > 1 ? `<label class="check" style="margin:10px 0 4px"><input type="checkbox" id="prevseen" ${S.showPrev ? 'checked' : ''}>Mark earlier seasons as watched</label>
       <p class="hint" style="margin:0 0 6px">${standalone(d) ? 'Off for this show, since its seasons stand on their own.' : 'Turn this off for shows where you skip seasons.'}</p>` : ''}
@@ -1562,7 +1592,13 @@ document.addEventListener('click', async e => {
     if (dlg.open && dlg.classList.contains('top')) renderAdd(); else window.scrollTo(0, 0);
   }
   else if (act === 'pickshow') renderShow(id);
-  else if (act === 'addseason') { el.disabled = true; await addSeason(el.dataset.show, el.dataset.n); if (dlg.open && S.show) renderShow(S.show.id); }
+  else if (act === 'addseason') {
+    /* From the season picker, earlier seasons follow the checkbox there. From a "new season" notice
+       nothing else is touched: the season before it may still be in progress. */
+    const picker = dlg.open && !!dlg.querySelector('[data-picker]');
+    el.disabled = true; await addSeason(el.dataset.show, el.dataset.n, picker ? undefined : false);
+    if (picker && S.show) renderShow(S.show.id); else { render(); if (S.open && dlg.open) { S.detailHtml = ''; renderDetail(S.open); } }
+  }
   else if (act === 'ep') { const m = find(S.open), set = new Set(m.seenEps || []), n = Number(el.dataset.n); if (set.has(n)) set.delete(n); else set.add(n); saveSeen(m, set); }
   else if (act === 'epinfo') {
     const m = find(S.open), n = Number(el.dataset.n);
@@ -1631,7 +1667,8 @@ document.addEventListener('click', async e => {
   }
   else if (act === 'remove') {
     const m = find(S.open);
-    if (el.dataset.sure) { const gone = S.open; S.added.delete(gone); S.open = null; dlg.close(); await deleteDoc(doc(db, 'movies', gone)); toast('Removed ' + m.title); }
+    if (el.dataset.sure) { const gone = S.open; S.added.delete(gone);
+      if (isTv(m) && !(S.config.tvSkip || []).includes(gone)) saveConfig({ tvSkip: [...(S.config.tvSkip || []), gone].slice(-200) }); S.open = null; dlg.close(); await deleteDoc(doc(db, 'movies', gone)); toast('Removed ' + m.title); }
     else { el.dataset.sure = '1'; el.textContent = 'Tap again to remove'; }
   }
   else if (act === 'savesettings') {

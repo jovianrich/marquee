@@ -697,16 +697,26 @@ async function addSeason(showId, n){
   const id = 'tv-' + showId + '-' + n;
   if (S.tv.has(id)) { toast('Already on the list'); return; }
   try {
-    const m = await fetchSeason(showId, n, S.show && S.show.id === Number(showId) ? S.show : null);
-    await setDoc(doc(db, 'movies', id), {
-      ...m, addedBy: { uid: S.user.uid, name: myName() }, addedAt: Date.now(),
-      watched: false, ratings: {}, format: '', notes: '', why: '', owned: '', wait: '', seenEps: [], final: '', finale: ''
-    });
+    const show = S.show && S.show.id === Number(showId) ? S.show : await tmdb('/tv/' + showId, SHOW_EXTRAS);
+    const base = { addedBy: { uid: S.user.uid, name: myName() }, ratings: {}, format: '', notes: '', why: '', owned: '', wait: '', seenEps: [], final: '', finale: '' };
+    const m = await fetchSeason(showId, n, show);
+    await setDoc(doc(db, 'movies', id), { ...m, ...base, addedAt: Date.now(), watched: false });
     S.added.add(id);
-    /* Starting a later season means the earlier ones are behind you: complete any still on the list. */
-    const earlier = [...S.tv.values()].filter(x => x.show === Number(showId) && Number(x.sn) > 0 && Number(x.sn) < Number(n) && !x.watched);
-    for (const x of earlier) patch(x.id, { watched: true, watchedAt: Date.now() });
-    toast('Added ' + m.title + (earlier.length ? `, and marked ${earlier.length} earlier season${earlier.length > 1 ? 's' : ''} watched` : ''));
+    /* Starting a later season means the earlier ones are behind you. Any still on the list are
+       completed, and any that were never listed are filed straight under Watched. */
+    let done = 0;
+    const before = (show.seasons || []).map(x => x.season_number).filter(k => k > 0 && k < Number(n)).sort((x, y) => x - y);
+    for (const k of before) {
+      const kid = 'tv-' + showId + '-' + k, have = S.tv.get(kid);
+      if (have && have.watched) continue;
+      if (have) patch(kid, { watched: true, watchedAt: Date.now() });
+      else if (!S.added.has(kid)) {
+        try { await setDoc(doc(db, 'movies', kid), { ...await fetchSeason(showId, k, show), ...base, addedAt: Date.now(), watched: true, watchedAt: Date.now() }); S.added.add(kid); }
+        catch (e) { continue; }
+      } else continue;
+      done++;
+    }
+    toast('Added ' + m.title + (done ? `, and marked ${done} earlier season${done > 1 ? 's' : ''} watched` : ''));
   } catch (e) { toast(e.message === 'nokey' ? 'Add your TMDB key in Settings first' : e.message); }
 }
 /* Ticking the last episode of a season that is fully out completes the season. */
@@ -1245,7 +1255,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Nov 30, 9:00 PM';
+const VERSION = 'Nov 30, 9:05 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */

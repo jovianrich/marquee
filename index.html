@@ -78,6 +78,7 @@ main{padding:14px 16px calc(env(safe-area-inset-bottom) + 100px)}
   display:flex;align-items:center;justify-content:center}
 .logos{position:absolute;right:5px;top:5px;display:flex;flex-direction:column;gap:3px}
 .logos img{width:22px;height:22px;border-radius:5px;display:block}
+.logos .clock{position:static}
 .clock{position:absolute;left:6px;top:34px;width:22px;height:22px;border-radius:11px;background:var(--danger);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 @media (prefers-color-scheme: dark){.clock{color:#2a0806}}
 .chip svg{vertical-align:-2px;margin-right:3px}
@@ -908,8 +909,7 @@ function card(m){
   return `<button class="movie" data-act="open" data-id="${m.id}">
     ${posterTag(m)}
     <span class="who" title="Added by ${esc(nameOf(m.addedBy?.uid, m.addedBy?.name))}">${esc(initialOf(nameOf(m.addedBy?.uid, m.addedBy?.name)))}</span>
-    <span class="logos">${cardLogos(m, cat)}</span>
-    ${leavingInfo(m) ? `<span class="clock" title="${esc(leavingInfo(m).label)}">${CLOCK}</span>` : ''}
+    <span class="logos">${cardLogos(m, cat)}${leavingInfo(m) ? `<span class="clock" title="${esc(leavingInfo(m).label)}">${CLOCK}</span>` : ''}</span>
     ${isTv(m) ? endFlag(m) : ''}
     ${cat === 'watched' ? cardRatings(m) : ''}
     <div class="t">${esc(m.title)}</div>
@@ -1345,7 +1345,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Dec 1, 8:05 PM';
+const VERSION = 'Dec 1, 9:20 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */

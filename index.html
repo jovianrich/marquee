@@ -122,6 +122,7 @@ main{padding:14px 16px calc(env(safe-area-inset-bottom) + 100px)}
 .modesw button{height:36px;border:0;border-radius:0;background:none;color:var(--muted);font-family:var(--display);font-size:19px;letter-spacing:.14em;text-transform:uppercase;padding:0}
 .modesw button.on{background:var(--text);color:var(--bg)}
 .finflag{display:inline-block;padding:3px 7px;border-radius:3px;background:var(--danger);color:var(--bg);font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;line-height:1.2}
+.finflag.limited{background:#2f6fde;color:#fff}
 .movie .finflag{position:absolute;left:6px;top:0;margin-top:calc(150% - 24px);box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .hero .finflag{margin-top:6px}
 .tvprog{font-size:16px}
@@ -449,7 +450,12 @@ function epType(m, e){
 }
 const ENDED = ['Ended', 'Canceled'];
 const autoFinal = m => ENDED.includes(m.status) && Number(m.sn) >= Number(m.lastSeason || 0);
-const isFinal = m => m.final === 'yes' ? true : m.final === 'no' ? false : autoFinal(m);
+/* A limited series (TMDB calls it a miniseries) is a single planned run, which is different from a
+   long-running show reaching its last season. It gets its own blue label in place of the red one. */
+const isLimited = m => m.final === 'limited' || (!m.final && m.showType === 'Miniseries');
+const isFinal = m => m.final === 'yes' ? true : (m.final === 'no' || isLimited(m)) ? false : autoFinal(m);
+const endFlag = (m, long) => isLimited(m) ? `<span class="finflag limited">${long ? 'Limited series' : 'Limited'}</span>` : isFinal(m) ? `<span class="finflag">${long ? 'Final season' : 'Final'}</span>` : '';
+const endWord = m => isLimited(m) ? 'Limited series' : isFinal(m) ? 'Final season' : '';
 /* Where a season stands: episodes listed, out so far, watched, and whether all of it is out.
    A season counts as fully available once every listed episode has aired and there is a sign that
    no more are coming: a finale, a finished show, a later season, or a month with nothing new. */
@@ -510,7 +516,7 @@ function newerNote(m){
 }
 const seasonsListed = show => [...S.tv.values()].filter(x => x.show === show).sort((a, b) => a.sn - b.sn);
 const seasonsDone = show => [...S.tv.values()].filter(x => x.show === show && x.watched).sort((a, b) => a.sn - b.sn);
-const epTag = (m, e) => { const t = epType(m, e); return t === 'finale' ? (isFinal(m) ? 'Series finale' : 'Season finale') : t === 'mid_season' ? 'Mid-season finale' : ''; };
+const epTag = (m, e) => { const t = epType(m, e); return t === 'finale' ? (isFinal(m) || isLimited(m) ? 'Series finale' : 'Season finale') : t === 'mid_season' ? 'Mid-season finale' : ''; };
 
 /* ---------- TMDB ---------- */
 async function tmdb(path, params = {}){
@@ -590,7 +596,7 @@ async function fetchSeason(showId, n, show){
     studios: [...(d.networks || []), ...(d.production_companies || [])].map(c => c.name).filter(Boolean).slice(0, 8),
     director: makers.map(c => c.name).join(', '), directorIds: makers.map(c => c.id || 0),
     air: s.air_date || '', next: (() => { const x = (d.seasons || []).find(q => q.season_number === Number(n) + 1); return x ? { n: x.season_number, air: x.air_date || '' } : null; })(),
-    showEps: d.number_of_episodes || 0, showSeasons: d.number_of_seasons || 0,
+    showType: d.type || '', showEps: d.number_of_episodes || 0, showSeasons: d.number_of_seasons || 0,
     status: d.status || '', lastSeason: Math.max(0, ...(d.seasons || []).map(x => x.season_number || 0)), eps, epAt: Date.now()
   };
 }
@@ -613,8 +619,9 @@ async function refreshStale(){
   for (const m of [...S.tv.values()]) {
     /* Finished seasons are re-read every few days only when they are the latest one listed, to
        catch the next season being announced. */
-    const fresh = m.next !== undefined && (m.watched || m.showEps !== undefined) && (m.epAt || 0) > Date.now() - (m.watched ? 3 : 1) * DAY;
-    if (fresh || (m.watched && (m.sn !== latest.get(m.show) || (ENDED.includes(m.status) && m.next !== undefined)))) continue;
+    const missing = m.next === undefined || m.showType === undefined || (!m.watched && m.showEps === undefined);
+    if (!missing && (m.epAt || 0) > Date.now() - (m.watched ? 3 : 1) * DAY) continue;
+    if (!missing && m.watched && (m.sn !== latest.get(m.show) || ENDED.includes(m.status))) continue;
     while (dlg.open && dlg.classList.contains('top')) await new Promise(r => setTimeout(r, 1000));
     try { await refreshSeason(m.id); } catch (e) { break; }
     await new Promise(r => setTimeout(r, 300));
@@ -903,7 +910,7 @@ function card(m){
     <span class="who" title="Added by ${esc(nameOf(m.addedBy?.uid, m.addedBy?.name))}">${esc(initialOf(nameOf(m.addedBy?.uid, m.addedBy?.name)))}</span>
     <span class="logos">${cardLogos(m, cat)}</span>
     ${leavingInfo(m) ? `<span class="clock" title="${esc(leavingInfo(m).label)}">${CLOCK}</span>` : ''}
-    ${isTv(m) && isFinal(m) ? `<span class="finflag">Final</span>` : ''}
+    ${isTv(m) ? endFlag(m) : ''}
     ${cat === 'watched' ? cardRatings(m) : ''}
     <div class="t">${esc(m.title)}</div>
     <div class="s">${esc(sub)}${m.rewatch ? ' · ↻' : ''}</div>
@@ -941,7 +948,7 @@ function stubRow(m){
     const p = prog(m);
     return `<button class="stubrow" data-act="open" data-id="${m.id}">
       <span class="stub"><b>${p.left}</b><i>LEFT</i></span>
-      <span class="stubbody"><span class="st">${esc(m.title)}</span>${p.up ? `<span class="sc">Next: episode ${p.up.n}${epTag(m, p.up) ? ' · ' + epTag(m, p.up) : ''}</span>` : ''}<span class="sm">${esc([whereLabel(m, cat), availText(m, p), isFinal(m) ? 'Final season' : '', newerNote(m)].filter(Boolean).join(' · '))}</span></span>
+      <span class="stubbody"><span class="st">${esc(m.title)}</span>${p.up ? `<span class="sc">Next: episode ${p.up.n}${epTag(m, p.up) ? ' · ' + epTag(m, p.up) : ''}</span>` : ''}<span class="sm">${esc([whereLabel(m, cat), availText(m, p), endWord(m), newerNote(m)].filter(Boolean).join(' · '))}</span></span>
     </button>`;
   }
   const bits = [m.year, leavingInfo(m)?.label || whereLabel(m, cat), m.rewatch ? 'Rewatch' : 'Added by ' + nameOf(m.addedBy?.uid, m.addedBy?.name)].filter(Boolean);
@@ -998,9 +1005,10 @@ const TVF = {
   going: m => prog(m).seen > 0 && !m.watched,
   full: m => prog(m).complete,
   airing: m => prog(m).aired > 0 && !prog(m).complete,
-  final: m => isFinal(m)
+  final: m => isFinal(m),
+  limited: m => isLimited(m)
 };
-const TVF_LABEL = [['going', 'In progress'], ['full', 'Fully available'], ['airing', 'Still airing'], ['final', 'Final season']];
+const TVF_LABEL = [['going', 'In progress'], ['full', 'Fully available'], ['airing', 'Still airing'], ['final', 'Final season'], ['limited', 'Limited series']];
 const tvRank = m => { const p = prog(m); return (p.seen ? 0 : 2) + (p.complete ? 0 : 1); };
 function tvNextHTML(){
   const pool = tvPool().sort((a, b) => tvRank(a) - tvRank(b) || (b.addedAt || 0) - (a.addedAt || 0)), ids = pool.map(m => String(m.id));
@@ -1252,7 +1260,7 @@ function renderDetail(id){
       ${m.poster ? `<img alt="" src="${IMG}w342${esc(m.poster)}">` : `<div class="ph"></div>`}
       <div><h2>${esc(m.title)}</h2>
         <div class="meta">${esc([m.year, tv ? (m.eps || []).length + ' episodes' : m.runtime ? m.runtime + ' min' : '', (m.genres || []).slice(0, 3).join(', ')].filter(Boolean).join(' · '))}</div>
-        ${tv && isFinal(m) ? `<div><span class="finflag">Final season</span></div>` : ''}
+        ${tv && endFlag(m) ? `<div>${endFlag(m, true)}</div>` : ''}
         ${avail}
         ${leavingInfo(m) && !tc ? `<div class="leaving">${CLOCK}${esc(leavingInfo(m).label)}</div>` : ''}
         ${also.length && cat !== 'watched' ? `<div class="meta" style="margin-top:6px">Also ${esc(also.join(', and '))}</div>` : ''}</div>
@@ -1324,11 +1332,11 @@ function episodesBlock(m){
   return `<div class="block"><h3>Episodes</h3>
     <div class="tvprog"><b>${p.seen} of ${p.total} watched</b>${p.total ? ' · ' + p.left + ' left' : ''}</div>
     <div class="bar"><i style="width:${p.total ? Math.round(100 * p.seen / p.total) : 0}%"></i></div>
-    <p class="hint">${esc(availText(m, p))}${isFinal(m) ? ' · Final season' : ''}. Tap a circle to mark an episode watched, or its title for the description.</p>
+    <p class="hint">${esc(availText(m, p))}${endWord(m) ? ' · ' + endWord(m) : ''}. Tap a circle to mark an episode watched, or its title for the description.</p>
     <div class="eps">${rows || '<p class="hint">No episodes listed yet.</p>'}</div>
-    <h3 style="margin-top:16px">Final season?</h3>
+    <h3 style="margin-top:16px">Final season or limited series?</h3>
     <select class="field" data-change="final" style="margin-top:0">
-      ${[['', 'Decide automatically (' + (autoFinal(m) ? 'yes, the show has ended' : 'no') + ')'], ['yes', 'Yes, this is the final season'], ['no', 'No, more seasons to come']].map(([v, t]) => `<option value="${v}" ${(m.final || '') === v ? 'selected' : ''}>${t}</option>`).join('')}
+      ${[['', 'Decide automatically (' + (m.showType === 'Miniseries' ? 'limited series' : autoFinal(m) ? 'final season, the show has ended' : 'neither') + ')'], ['yes', 'Final season'], ['limited', 'Limited series'], ['no', 'Neither']].map(([v, t]) => `<option value="${v}" ${(m.final || '') === v ? 'selected' : ''}>${t}</option>`).join('')}
     </select>
     <h3 style="margin-top:16px">Finale</h3>
     <select class="field" data-change="finale" style="margin-top:0">
@@ -1337,7 +1345,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Dec 1, 6:50 PM';
+const VERSION = 'Dec 1, 8:05 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1449,7 +1457,7 @@ async function renderShow(showId){
       return `<button class="result" data-act="addseason" data-show="${d.id}" data-n="${x.season_number}" ${have ? 'disabled' : ''}>
         ${x.poster_path || d.poster_path ? `<img alt="" src="${IMG}w92${esc(x.poster_path || d.poster_path)}">` : `<div class="ph"></div>`}
         <div><div style="font-weight:600">${esc(x.name || 'Season ' + x.season_number)}</div>
-          <div class="meta">${esc([x.episode_count ? x.episode_count + ' episodes' : '', (x.air_date || '') > todayStr() ? 'Premieres ' + fmtDate(x.air_date) : x.air_date ? x.air_date.slice(0, 4) : 'Announced, no premiere date yet', over && x.season_number === last ? 'Final season' : ''].filter(Boolean).join(' · '))}</div>
+          <div class="meta">${esc([x.episode_count ? x.episode_count + ' episodes' : '', (x.air_date || '') > todayStr() ? 'Premieres ' + fmtDate(x.air_date) : x.air_date ? x.air_date.slice(0, 4) : 'Announced, no premiere date yet', d.type === 'Miniseries' ? 'Limited series' : over && x.season_number === last ? 'Final season' : ''].filter(Boolean).join(' · '))}</div>
           ${have ? `<div class="on">On your list</div>` : ''}</div>
       </button>`;
     }).join('');

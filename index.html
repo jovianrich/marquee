@@ -1345,7 +1345,7 @@ function episodesBlock(m){
   </div>`;
 }
 
-const VERSION = 'Dec 1, 9:20 PM';
+const VERSION = 'Dec 5, 4:45 PM';
 /* GitHub lets browsers keep a copy of this page for about ten minutes, and home screen apps hold on
    even longer. On opening, and whenever the app comes back to the front, ask the server for a fresh
    copy; if it is a newer version, reload once to pick it up. */
@@ -1471,6 +1471,23 @@ async function renderShow(showId){
     dlg.innerHTML = `<div class="sheet">${head}<div class="empty">${e.message === 'nokey' ? 'Add your TMDB key in Settings first.' : esc(e.message)}</div></div>`;
   }
 }
+/* A director or actor whose name matches what was typed: every typed word starts a word of their name. */
+async function findPerson(text){
+  const words = plain(text).split(' ').filter(Boolean);
+  if (words.length < 2 || /tt\d{6,}|themoviedb\.org/.test(text)) return null;
+  const r = await tmdb('/search/person', { query: text.trim(), include_adult: 'false' });
+  const fits = p => { const name = plain(p.name).split(' '); return words.every(w => name.some(n => n.startsWith(w))); };
+  const p = (r.results || []).filter(fits).sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0];
+  if (!p) return null;
+  const d = await tmdb('/person/' + p.id + '/movie_credits');
+  const uniq = list => [...new Map(list.map(x => [x.id, x])).values()];
+  const directed = uniq((d.crew || []).filter(c => c.job === 'Director'));
+  const acted = uniq(d.cast || []).filter(x => (x.vote_count || 0) > 20 || x.poster_path);
+  const director = directed.length && (p.known_for_department === 'Directing' || directed.length >= acted.length / 3);
+  const films = director ? directed.sort((a, b) => (b.release_date || '').localeCompare(a.release_date || ''))
+                         : acted.sort((a, b) => (b.vote_count || 0) - (a.vote_count || 0)).slice(0, 15);
+  return films.length ? { id: p.id, name: p.name, role: director ? 'Directed' : 'Known for', films, more: director ? acted.length : Math.max(0, acted.length - 15) } : null;
+}
 async function creditsFor(list){
   const out = new Map();
   await Promise.all(list.map(async x => {
@@ -1478,8 +1495,13 @@ async function creditsFor(list){
   }));
   return out;
 }
-function resultsHTML(list, credits){
-  return list.slice(0, 20).map(x => {
+function resultsHTML(list, credits, person){
+  const lab = t => `<div class="lab" style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700;margin:14px 0 4px">${t}</div>`;
+  const top = person ? lab(`${esc(person.name)} · ${person.role} · ${person.films.length}`) + resultsHTML(person.films, new Map()).replace(/<div class="empty">.*$/s, '')
+    + (person.more ? `<button class="btn" data-act="person" data-pid="${person.id}" data-name="${esc(person.name)}" data-from="add">See all of ${esc(person.name)}'s films</button>` : '')
+    + (list.length ? lab('Titles') : '') : '';
+  if (person && !list.length) return top;
+  return top + list.slice(0, 20).map(x => {
     const c = credits.get(x.id), who = c ? [c.director && 'Dir. ' + c.director, c.cast.slice(0, 2).join(', ')].filter(Boolean).join(' · ') : '';
     return `<button class="result" data-act="pick" data-id="${x.id}">
       ${x.poster_path ? `<img alt="" src="${IMG}w92${esc(x.poster_path)}">` : `<div class="ph"></div>`}
@@ -1490,7 +1512,7 @@ function resultsHTML(list, credits){
     </button>`;
   }).join('') || `<div class="empty">No matches. Try adding the year or the director, or paste an IMDb link.</div>`;
 }
-function renderAdd(){
+function renderAdd(keep){
   S.open = null;
   const tv = S.mode === 'tv';
   dlg.classList.add('top'); document.documentElement.classList.add('lock'); fitViewport();
@@ -1502,7 +1524,7 @@ function renderAdd(){
     </div>
     <div id="results"><p class="hint">${tv ? 'Search for the show, then choose which seasons to add.' : 'Not finding it? Add the year or a name, like "Memento 2000" or "Memento Nolan". You can also paste an IMDb link.'}</p></div></div>`;
   if (!dlg.open) dlg.showModal();
-  const q = $('#q', dlg); q.focus();
+  const q = $('#q', dlg);
   let timer, seq = 0, shown = '';
   const run = async () => {
     clearTimeout(timer);
@@ -1518,9 +1540,14 @@ function renderAdd(){
         box.innerHTML = showResultsHTML(shows); box.scrollTop = 0; shown = term;
         return;
       }
-      const { list, who } = await searchMovies(term);
+      const [found, person] = await Promise.all([searchMovies(term), findPerson(term).catch(() => null)]);
       if (mySeq !== seq) return;
-      box.innerHTML = resultsHTML(list, new Map()); box.scrollTop = 0; shown = term;
+      /* A matching person's films lead. Title matches found only by dropping words of the name
+         (films called "Kelly" for "Kelly Reichardt") are left out. */
+      const { who } = found, list = person && found.who.length ? [] : found.list;
+      S.addTerm = term;
+      box.innerHTML = resultsHTML(list, new Map(), person); box.scrollTop = 0; shown = term;
+      if (person && !list.length) return;
       const credits = await creditsFor(list.slice(0, 8));
       if (mySeq !== seq) return;
       let ordered = list;
@@ -1530,7 +1557,7 @@ function renderAdd(){
         if (first.length) ordered = [...first, ...list.filter(x => !hit(x))];
       }
       const keep = box.scrollTop;
-      box.innerHTML = resultsHTML(ordered, credits); box.scrollTop = keep;
+      box.innerHTML = resultsHTML(ordered, credits, person); box.scrollTop = keep;
     } catch (e) {
       if (mySeq !== seq) return;
       shown = '';
@@ -1544,13 +1571,15 @@ function renderAdd(){
   q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); shown = ''; run(); q.blur(); } });
   q.addEventListener('search', run);
   q.addEventListener('change', run);
+  /* Coming back from a person's page restores the search that led there. */
+  if (keep && S.addTerm) { q.value = S.addTerm; run(); } else q.focus();
 }
 
 const personLink = (name, pid, from) => `<button class="plink" data-act="person" data-pid="${pid || ''}" data-name="${esc(name)}" data-from="${from}">${esc(name)}</button>`;
 /* A person's other films, with a tap to add any of them to the list. */
 async function renderPerson(pid, name, from){
   S.open = null; dlg.classList.remove('top');
-  const head = `<div class="sheethead"><button class="btn" style="width:auto;margin:0;padding:10px 14px" data-act="open" data-id="${esc(from)}">‹ Back</button>
+  const head = `<div class="sheethead"><button class="btn" style="width:auto;margin:0;padding:10px 14px" ${from === 'add' ? 'data-act="add" data-keep="1"' : `data-act="open" data-id="${esc(from)}"`}>‹ Back</button>
     <button class="iconbtn" data-act="close" aria-label="Close">✕</button></div><h2 style="margin:0 0 4px">${esc(name)}</h2>`;
   dlg.innerHTML = `<div class="sheet">${head}<div class="empty">Loading films…</div></div>`;
   if (!dlg.open) dlg.showModal();
@@ -1675,7 +1704,7 @@ document.addEventListener('click', async e => {
       if ((m.eps || []).some(e => e.ov === undefined) && S.epFetch !== m.id) { S.epFetch = m.id; refreshSeason(m.id).catch(() => {}); }
     }
   }
-  else if (act === 'add') renderAdd();
+  else if (act === 'add') renderAdd(!!el.dataset.keep);
   else if (act === 'searchagain') S.searchRun?.();
   else if (act === 'qclear') { S.filt.q = ''; render(); }
   else if (act === 'filtopen') { S.filt.open = !S.filt.open; render(); }
